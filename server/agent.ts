@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { Script } from 'node:vm'
 import { setTimeout as wait } from 'node:timers/promises'
-import { db, enqueue, hash, id, publish, step, transaction, type Task } from './db.ts'
+import { currentRelease, db, enqueue, hash, id, publish, step, transaction, type Task } from './db.ts'
 import { store } from './objects.ts'
 
 const engine = readFileSync(new URL('./runtime.js', import.meta.url), 'utf8')
@@ -30,7 +30,7 @@ export function localPlan(prompt: string): Plan {
     [
       [/森林|草地|树|蘑菇|forest/i, 'forest'],
       [/霓虹|城市|赛博|neon/i, 'neon'],
-      [/海|鱼|水|ocean/i, 'sea'],
+      [/海边|海岸|海湾|海洋|大海|海底|鱼|水下|ocean/i, 'sea'],
       [/沙漠|夕阳|沙丘|desert/i, 'desert'],
       [/宇宙|星际|太空|space/i, 'space'],
     ],
@@ -224,6 +224,29 @@ async function design(task: Task, plan: Plan) {
   }
   throw Error('关卡生成失败')
 }
+// Keep the catch height reachable with the keyboard, including the last → first transition.
+export function balanceWaves(plan: Plan, waves: Wave[]) {
+  let changes = 0
+  const fallTime = 177 / (45 + plan.speed * 24)
+  const spacing = Math.max(0.55, plan.interval / 1000)
+  // Equal drop speeds prevent targets overtaking one another. Reserve time for drifting targets.
+  const drift = plan.motion === 'straight' ? 0 : plan.motion === 'wave' ? 24 : 38
+  const reach = Math.floor((Math.min(fallTime, spacing) * 310 * 0.85 - 2 * drift) / 4.8)
+  let previous = 50
+  for (const [index, wave] of waves.entries()) {
+    const start = waves[0].lane
+    const maxFromFirst = reach * (waves.length - index)
+    const low = Math.max(5, previous - reach, start - maxFromFirst)
+    const high = Math.min(95, previous + reach, start + maxFromFirst)
+    const lane = Math.min(high, Math.max(low, wave.lane))
+    if (wave.lane !== lane || wave.tempo !== 100 || wave.drift !== 0) changes++
+    wave.lane = lane
+    wave.tempo = 100
+    wave.drift = 0
+    previous = lane
+  }
+  return changes
+}
 async function build(task: Task) {
   step(
     task.id,
@@ -237,6 +260,10 @@ async function build(task: Task) {
   const plan = await planTask(task)
   step(task.id, '校验', JSON.stringify(plan))
   const waves = await design(task, plan)
+  if (plan.mode === 'catch') {
+    const adjusted = balanceWaves(plan, waves)
+    if (adjusted) step(task.id, '平衡', '调整 ' + adjusted + ' 个事件，预留横向移动时间')
+  }
   step(task.id, '关卡', waves.length + ' 个事件 · 节奏 ' + waves.map((w) => w.tempo).join(' / '))
   const version = id()
   const entry = Buffer.from('const rules = ' + JSON.stringify({ ...plan, waves }) + ';\n' + engine)
@@ -347,9 +374,9 @@ export async function seed() {
       name,
       'disabled',
     )
-    const current = db.prepare('SELECT status FROM tasks WHERE id=?').get(key)
+    const current = db.prepare('SELECT status,owner FROM tasks WHERE id=?').get(key)
     if (current?.status === 'succeeded') {
-      publish(owner, key)
+      if (!currentRelease(key)) publish(String(current.owner), key)
       continue
     }
     if (!current) enqueue(owner, prompt, title, null, 'local', key)

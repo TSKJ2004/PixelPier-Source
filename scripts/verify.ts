@@ -144,7 +144,9 @@ try {
   await click('.card')
   await page.waitForSelector('.screen iframe')
   await page.waitForSelector('.loader', { state: 'detached' })
-  const version = page.url().split('/').pop()!
+  const game = page.url().split('/').pop()!
+  const readLive = async () => (await page.request.get(url + 'api/games/' + game)).json()
+  const version = (await readLive()).id
   assert.ok(keys.includes(version + '-sprite.png'))
   await pause()
   const canvas = page.frameLocator('iframe').locator('canvas')
@@ -174,7 +176,64 @@ try {
   assert.equal(row?.version, version)
   const steps = db.prepare('SELECT stage,detail FROM steps WHERE task=?').all(task)
   assert.ok(steps.some((s) => s.stage === '修复'))
-  const evidence = { row, steps, events: events(), objects: keys.filter((k) => k.startsWith(version)) }
+  await click('a[href="#mine"]')
+  await page.waitForSelector('.metrics')
+  await pause(3300)
+  await shot('library')
+  await click('.row')
+  await page.waitForSelector('.edit')
+  await click('.edit')
+  await page.waitForSelector('#idea')
+  assert.equal(await page.inputValue('[name=title]'), '流星信使')
+  await page.getByText(/已沿用原图/).waitFor()
+  await page.fill('[name=title]', '流星信使 · 进阶')
+  await page.fill('textarea', '霓虹城市中快速闪避 12 秒，3 条命')
+  await pause(2000)
+  await click('#idea .primary')
+  await page.waitForSelector('#publish:enabled')
+  const secondTask = page.url().split('/').pop()!
+  assert.notEqual(secondTask, task)
+  assert.equal((await readLive()).id, version)
+  const second = db
+    .prepare('SELECT v.id,t.asset FROM versions v JOIN tasks t ON t.id=v.task WHERE t.id=?')
+    .get(secondTask)!
+  assert.equal(second.asset, row!.asset)
+  assert.ok(keys.includes(second.id + '-sprite.png'))
+  await page.locator('.history').scrollIntoViewIfNeeded()
+  await shot('versions')
+  await pause(2500)
+  page.once('dialog', (dialog) => dialog.accept())
+  await click('#publish')
+  await page.locator('.card').first().getByText('流星信使 · 进阶', { exact: true }).waitFor()
+  assert.equal((await readLive()).id, second.id)
+  assert.equal(await page.locator('.card').count(), 7)
+  await pause()
+  await click('a[href="#mine"]')
+  await click('.row')
+  await click('.revision[href="#task/' + task + '"]')
+  await page.getByRole('button', { name: '回滚到此版' }).waitFor()
+  await page.waitForSelector('#publish:enabled')
+  await pause(2200)
+  page.once('dialog', (dialog) => dialog.accept())
+  await click('#publish')
+  await page.locator('.card').first().getByText('流星信使', { exact: true }).waitFor()
+  assert.equal((await readLive()).id, version)
+  assert.equal(await page.locator('.card').count(), 7)
+  const releases = db
+    .prepare('SELECT seq,game,version FROM releases WHERE game=? ORDER BY seq')
+    .all(game)
+  assert.deepEqual(
+    releases.map((r) => r.version),
+    [version, second.id, version],
+  )
+  await pause()
+  const evidence = {
+    row,
+    steps,
+    releases,
+    events: events(),
+    objects: Array.from(new Set(keys.filter((k) => k.startsWith(version)))),
+  }
   db.close()
   console.log(JSON.stringify(evidence))
   writeFileSync(out + 'trace.json', JSON.stringify(evidence, null, 2))
@@ -198,6 +257,11 @@ try {
   function eventsText(values: unknown[]) {
     return values.join(' → ')
   }
+  await evidencePage(
+    'SQLite · 同一作品的发布、更新与回滚',
+    JSON.stringify(releases, null, 2),
+    'releases',
+  )
   await evidencePage(
     '服务日志 · Web 和 API',
     log
@@ -246,7 +310,9 @@ try {
     await visitor.waitForSelector('.card')
   }
   assert.deepEqual(errors, [])
-  console.log('PASS login/create/reload/publish/play/win/retry and 7 mobile launches')
+  console.log(
+    'PASS login/create/reload/publish/play/win/edit/release/rollback/retry and 7 mobile launches',
+  )
 } finally {
   video?.kill()
   await browser?.close()

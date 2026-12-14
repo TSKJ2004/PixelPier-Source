@@ -15,7 +15,7 @@ Object.assign(process.env, {
   PROVIDER: 'local',
 })
 const { serveObjects, store } = await import('../server/objects.ts')
-const { db, enqueue, publish } = await import('../server/db.ts')
+const { db, enqueue, publish, currentRelease } = await import('../server/db.ts')
 const { seed, processOne, localPlan } = await import('../server/agent.ts')
 const { serveApi } = await import('../server/api.ts')
 const objects = await serveObjects()
@@ -123,4 +123,69 @@ test('expired lease is reclaimed, output changes with intent', async () => {
   assert.equal(plan.goal, 12)
   assert.equal(plan.theme, 'space')
   assert.equal(localPlan('收集 8 颗星星').goal, 8)
+})
+
+test('a work keeps its URL across edits, stale publishes, rollback and restart', async () => {
+  const creator = client(),
+    guest = client(),
+    other = client()
+  await creator('register', { name: 'Editor', email: 'edit@pier.test', password: 'editing7' })
+  await other('register', { name: 'Viewer', email: 'other@pier.test', password: 'pass1234' })
+  const { id: first } = await creator('tasks', { prompt: '月下接住 4 颗星星' }, 202)
+  await processOne(first)
+  const work = await creator('tasks/' + first + '/publish', {})
+  const before = await creator('tasks/' + first)
+  const count = (await guest('games')).length
+  const change = { source: first, prompt: '海边点击 10 枚金币' }
+  await other('tasks', change, 404)
+  const { id: second } = await creator('tasks', change, 202)
+  await processOne(second)
+  const preview = await creator('tasks/' + second)
+  const link = 'games/' + work.game
+  assert.equal((await guest(link)).id, work.id)
+  await guest('versions/' + preview.version.id, undefined, 404)
+  const update = await creator('tasks/' + second + '/publish', { release: preview.release })
+  assert.equal((await guest(link)).id, update.id)
+  assert.equal((await guest('games')).length, count)
+  await guest('versions/' + work.id, undefined, 404)
+  await creator('tasks/' + first + '/publish', { release: before.release }, 409)
+  const previous = await creator('tasks/' + first)
+  assert.equal(previous.revisions.length, 2)
+  assert.ok(previous.revisions.find((r) => r.id === first).lastPublished)
+  await creator('tasks/' + first + '/publish', { release: previous.release })
+  assert.equal((await guest(link)).id, work.id)
+  await creator('tasks/' + second + '/publish', { release: preview.release }, 409)
+  await seed()
+  assert.equal((await guest('games')).length, count)
+  assert.equal((await guest(link)).id, work.id)
+})
+test('startup seeding preserves a newer release of a built-in game', async () => {
+  const root = 'seed-5'
+  const owner = String(db.prepare('SELECT owner FROM tasks WHERE id=?').get(root)!.owner)
+  const before = currentRelease(root)!
+  const task = enqueue(owner, '太空闪避 8 秒', '漫游新版', null, 'local', undefined, root)
+  await processOne(task)
+  const updated = publish(owner, task, String(before.seq))!
+  await seed()
+  assert.equal(updated.game, before.game)
+  assert.equal((await client()('games/' + updated.game)).id, updated.id)
+  assert.notEqual(updated.id, before.version)
+})
+
+test('catch balance bounds keyboard travel across the initial spawn and the loop', async () => {
+  const { balanceWaves } = await import('../server/agent.ts')
+  const plan = localPlan('太空中快速收集 5 颗折线水晶')
+  assert.equal(plan.theme, 'space')
+  plan.speed = 5
+  plan.interval = 550
+  const waves = [95, 5, 95, 5, 5].map((lane) => ({ lane, tempo: 135, drift: 20 }))
+  assert.ok(balanceWaves(plan, waves) > 0)
+  let previous = 50
+  for (const wave of [...waves, waves[0]]) {
+    assert.equal(wave.tempo, 100)
+    assert.equal(wave.drift, 0)
+    const move = Math.abs(wave.lane - previous) * 4.8 + 76
+    assert.ok(move <= 310 * 0.55)
+    previous = wave.lane
+  }
 })

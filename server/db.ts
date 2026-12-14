@@ -31,6 +31,14 @@ CREATE TABLE IF NOT EXISTS versions(
  mode TEXT, digest TEXT, created INTEGER);
 CREATE TABLE IF NOT EXISTS games(
  id TEXT PRIMARY KEY, version TEXT UNIQUE REFERENCES versions, published INTEGER);
+CREATE TABLE IF NOT EXISTS revisions(
+ task TEXT PRIMARY KEY REFERENCES tasks, root TEXT NOT NULL REFERENCES tasks);
+CREATE INDEX IF NOT EXISTS project_tasks ON revisions(root);
+CREATE TABLE IF NOT EXISTS releases(
+ seq INTEGER PRIMARY KEY, root TEXT NOT NULL REFERENCES tasks, game TEXT NOT NULL REFERENCES games,
+ version TEXT NOT NULL REFERENCES versions, time INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS project_releases ON releases(root,seq);
+CREATE INDEX IF NOT EXISTS version_releases ON releases(version,time);
 CREATE TABLE IF NOT EXISTS events(
  seq INTEGER PRIMARY KEY, version TEXT REFERENCES versions, kind TEXT, time INTEGER);
 `)
@@ -45,6 +53,17 @@ export function transaction<T>(fn: () => T): T {
     throw error
   }
 }
+// Older databases have one task per work. Backfill once per missing row, including existing publications.
+transaction(() => {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS version_events ON events(version,kind);
+    INSERT OR IGNORE INTO revisions(task,root) SELECT id,id FROM tasks;
+    INSERT INTO releases(root,game,version,time)
+      SELECT r.root,g.id,v.id,g.published FROM games g JOIN versions v ON v.id=g.version
+      JOIN revisions r ON r.task=v.task
+      WHERE NOT EXISTS (SELECT 1 FROM releases WHERE root=r.root);
+  `)
+})
 export class Problem extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -69,13 +88,27 @@ export function enqueue(
   asset: string | null,
   provider: string,
   taskId: string = id(),
+  source?: string,
 ) {
   if (asset && !db.prepare('SELECT 1 FROM assets WHERE id=? AND owner=?').get(asset, owner))
     throw new Problem(400, '素材不可用')
-  db.prepare(
-    'INSERT INTO tasks(id,owner,prompt,title,asset,provider,created) VALUES(?,?,?,?,?,?,?)',
-  ).run(taskId, owner, prompt, title, asset, provider, Date.now())
-  return taskId
+  return transaction(() => {
+    let root = taskId
+    if (source) {
+      const original = db
+        .prepare(
+          'SELECT root FROM revisions JOIN tasks ON tasks.id=revisions.task WHERE task=? AND owner=?',
+        )
+        .get(source, owner)
+      if (!original) throw new Problem(404, '找不到原作品')
+      root = String(original.root)
+    }
+    db.prepare(
+      'INSERT INTO tasks(id,owner,prompt,title,asset,provider,created) VALUES(?,?,?,?,?,?,?)',
+    ).run(taskId, owner, prompt, title, asset, provider, Date.now())
+    db.prepare('INSERT INTO revisions(task,root) VALUES(?,?)').run(taskId, root)
+    return taskId
+  })
 }
 export function step(task: string, stage: string, detail: string) {
   db.prepare('INSERT INTO steps(task,stage,detail,time) VALUES(?,?,?,?)').run(
@@ -90,14 +123,65 @@ export const catalog = `SELECT g.id game,g.published,v.*,u.name author,t.owner,
  (SELECT count(*) FROM events e WHERE e.version=v.id AND kind='start') plays
  FROM versions v JOIN tasks t ON t.id=v.task JOIN users u ON u.id=t.owner
  LEFT JOIN games g ON g.version=v.id`
-export function publish(owner: string, task: string) {
+export function taskDetails(owner: string, task: string) {
+  return transaction(() => {
+    const row = db.prepare('SELECT * FROM tasks WHERE id=? AND owner=?').get(task, owner)
+    if (!row) throw new Problem(404, '未找到该任务')
+    return {
+      ...row,
+      revisions: listRevisions(owner, task),
+      release: String(currentRelease(task)?.seq ?? 0),
+      steps: db.prepare('SELECT * FROM steps WHERE task=? ORDER BY seq').all(task),
+      version: db.prepare(catalog + ' WHERE t.id=?').get(task),
+    }
+  })
+}
+
+export function currentRelease(task: string) {
+  return db
+    .prepare(
+      `SELECT l.* FROM releases l JOIN revisions r ON r.root=l.root
+    WHERE r.task=? ORDER BY l.seq DESC LIMIT 1`,
+    )
+    .get(task)
+}
+export function listRevisions(owner: string, task?: string) {
+  return db
+    .prepare(
+      `SELECT t.*,
+    r.root,v.id version,v.theme,v.title displayTitle,v.summary,g.published,
+    (SELECT max(time) FROM releases WHERE releases.version=v.id) lastPublished,
+    (SELECT count(*) FROM events e WHERE e.version=v.id AND kind='start') plays,
+    (SELECT count(*) FROM events e WHERE e.version=v.id AND kind='win') wins
+    FROM tasks t JOIN revisions r ON r.task=t.id
+    LEFT JOIN versions v ON v.task=t.id LEFT JOIN games g ON g.version=v.id
+    WHERE t.owner=? AND (? IS NULL OR r.root=(SELECT root FROM revisions WHERE task=?))
+    ORDER BY t.created DESC,t.rowid DESC`,
+    )
+    .all(owner, task || null, task || null)
+}
+export function publish(owner: string, task: string, expected = '') {
   return transaction(() => {
     const version = db.prepare(catalog + ' WHERE t.id=? AND t.owner=?').get(task, owner)
     if (!version) throw new Problem(404, '没有可发布的版本')
-    if (!version.game) {
-      db.prepare('INSERT INTO games VALUES(?,?,?)').run(id(), version.id, Date.now())
-      step(task, '发布', '已写入首页 · ' + version.id)
-    }
+    if (version.game) return version
+    const previous = currentRelease(task)
+    // The sequence also detects A → B → A while the creator's preview is open.
+    if ((previous || expected) && String(previous?.seq ?? 0) !== expected)
+      throw new Problem(409, '线上版本已变化，请刷新预览后再发布')
+    const root = db.prepare('SELECT root FROM revisions WHERE task=?').get(task)!.root
+    const game = previous?.game ?? id()
+    const now = Date.now()
+    if (previous)
+      db.prepare('UPDATE games SET version=?,published=? WHERE id=?').run(version.id, now, game)
+    else db.prepare('INSERT INTO games VALUES(?,?,?)').run(game, version.id, now)
+    db.prepare('INSERT INTO releases(root,game,version,time) VALUES(?,?,?,?)').run(
+      root,
+      game,
+      version.id,
+      now,
+    )
+    step(task, '发布', (previous ? '更新线上版本' : '已写入首页') + ' · ' + version.id)
     return db.prepare(catalog + ' WHERE v.id=?').get(version.id)
   })
 }

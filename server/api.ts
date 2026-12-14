@@ -1,7 +1,18 @@
 import { createServer, type IncomingMessage } from 'node:http'
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
-import { db, id, hash, enqueue, publish, catalog, Problem, type Task } from './db.ts'
+import {
+  db,
+  id,
+  hash,
+  enqueue,
+  publish,
+  taskDetails,
+  listRevisions,
+  catalog,
+  Problem,
+  type Task,
+} from './db.ts'
 import { body, store } from './objects.ts'
 
 const derive = promisify(scrypt)
@@ -121,6 +132,12 @@ export function serveApi() {
             .prepare(catalog + " WHERE g.id IS NOT NULL ORDER BY t.id LIKE 'seed-%',g.published DESC")
             .all(),
         )
+      const gameRoute = path.match(/^\/api\/games\/([a-f0-9-]+)$/)
+      if (get && gameRoute) {
+        const current = db.prepare(catalog + ' WHERE g.id=?').get(gameRoute[1])
+        if (!current) throw new Problem(404, '作品不存在')
+        return send(current)
+      }
       const versionRoute = path.match(
         /^\/api\/versions\/([a-f0-9-]+)(?:\/(manifest\.json|game\.js|scene\.png|sprite\.png|events))?$/,
       )
@@ -174,16 +191,7 @@ export function serveApi() {
         db.prepare('INSERT INTO assets VALUES(?,?,?)').run(asset, owner, hash(image))
         return send({ id: asset }, 201)
       }
-      if (get && path === '/api/tasks')
-        return send(
-          db
-            .prepare(
-              `SELECT t.*,v.id version,v.theme,v.title displayTitle,g.published
-          FROM tasks t LEFT JOIN versions v ON v.task=t.id LEFT JOIN games g ON g.version=v.id
-          WHERE t.owner=? ORDER BY t.created DESC`,
-            )
-            .all(owner),
-        )
+      if (get && path === '/api/tasks') return send(listRevisions(owner))
       if (post && path === '/api/tasks') {
         limit('task:' + owner, 12)
         const field = await input(req)
@@ -197,28 +205,30 @@ export function serveApi() {
           title,
           field('asset') || null,
           process.env.PROVIDER === 'model' ? 'model' : 'local',
+          id(),
+          field('source'),
         )
         return send({ id: task }, 202)
       }
       const taskRoute = path.match(/^\/api\/tasks\/([a-z0-9-]+)(?:\/(publish|retry))?$/)
       if (taskRoute) {
         const [, task, action] = taskRoute
+        if (get && !action) return send(taskDetails(owner, task))
         const row = db
           .prepare('SELECT * FROM tasks WHERE id=? AND owner=?')
           .get(task, owner) as unknown as Task
         if (!row) throw new Problem(404, '未找到该任务')
-        if (get && !action)
-          return send({
-            ...row,
-            steps: db.prepare('SELECT * FROM steps WHERE task=? ORDER BY seq').all(task),
-            version: db.prepare(catalog + ' WHERE t.id=?').get(task),
-          })
+
         if (post && action === 'retry') {
           limit('task:' + owner, 12)
           if (row.status !== 'failed') throw new Problem(409, '仅失败任务可以重试')
-          return send({ id: enqueue(owner, row.prompt, row.title, row.asset, row.provider) }, 202)
+          return send(
+            { id: enqueue(owner, row.prompt, row.title, row.asset, row.provider, id(), task) },
+            202,
+          )
         }
         if (post && action === 'publish') {
+          const expected = req.headers['content-type'] ? (await input(req))('release') : ''
           const version = db.prepare('SELECT * FROM versions WHERE task=?').get(task)
           if (!version) throw new Problem(409, '生成完成后再发布')
           const manifest = await store.get(version.id + '-manifest.json')
@@ -227,7 +237,7 @@ export function serveApi() {
             if (hash(await store.get(version.id + '-' + name)) !== digest)
               throw new Problem(409, '文件校验失败')
           }
-          return send(publish(owner, task))
+          return send(publish(owner, task, expected))
         }
       }
       throw new Problem(404, '未找到接口')
