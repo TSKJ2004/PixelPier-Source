@@ -62,16 +62,28 @@ export interface Task {
   status: string
   attempt: number
 }
-export function enqueue(owner: string, prompt: string, title: string, asset: string | null,
-                        provider: string, taskId: string = id()) {
-  if (asset && !db.prepare('SELECT 1 FROM assets WHERE id=? AND owner=?').get(asset,owner))
-    throw new Problem(400,'素材不可用')
-  db.prepare('INSERT INTO tasks(id,owner,prompt,title,asset,provider,created) VALUES(?,?,?,?,?,?,?)')
-    .run(taskId,owner,prompt,title,asset,provider,Date.now())
+export function enqueue(
+  owner: string,
+  prompt: string,
+  title: string,
+  asset: string | null,
+  provider: string,
+  taskId: string = id(),
+) {
+  if (asset && !db.prepare('SELECT 1 FROM assets WHERE id=? AND owner=?').get(asset, owner))
+    throw new Problem(400, '素材不可用')
+  db.prepare(
+    'INSERT INTO tasks(id,owner,prompt,title,asset,provider,created) VALUES(?,?,?,?,?,?,?)',
+  ).run(taskId, owner, prompt, title, asset, provider, Date.now())
   return taskId
 }
 export function step(task: string, stage: string, detail: string) {
-  db.prepare('INSERT INTO steps(task,stage,detail,time) VALUES(?,?,?,?)').run(task,stage,detail,Date.now())
+  db.prepare('INSERT INTO steps(task,stage,detail,time) VALUES(?,?,?,?)').run(
+    task,
+    stage,
+    detail,
+    Date.now(),
+  )
   console.info(JSON.stringify({ task, stage, detail }))
 }
 export const catalog = `SELECT g.id game,g.published,v.*,u.name author,t.owner,
@@ -80,12 +92,12 @@ export const catalog = `SELECT g.id game,g.published,v.*,u.name author,t.owner,
  LEFT JOIN games g ON g.version=v.id`
 export function publish(owner: string, task: string) {
   return transaction(() => {
-    const version = db.prepare(catalog+' WHERE t.id=? AND t.owner=?').get(task,owner)
-    if (!version) throw new Problem(404,'没有可发布的版本')
+    const version = db.prepare(catalog + ' WHERE t.id=? AND t.owner=?').get(task, owner)
+    if (!version) throw new Problem(404, '没有可发布的版本')
     if (!version.game) {
-      db.prepare('INSERT INTO games VALUES(?,?,?)').run(id(),version.id,Date.now())
-      step(task,'发布','已写入首页 · '+version.id)
+      db.prepare('INSERT INTO games VALUES(?,?,?)').run(id(), version.id, Date.now())
+      step(task, '发布', '已写入首页 · ' + version.id)
     }
-    return db.prepare(catalog+' WHERE v.id=?').get(version.id)
+    return db.prepare(catalog + ' WHERE v.id=?').get(version.id)
   })
 }

@@ -1,7 +1,6 @@
 name: pixelpier
 x-app: &app
   build: .
-  image: pixelpier:local
   restart: unless-stopped
 x-env: &env
   DATA_DIR: /data
@@ -60,4 +59,3 @@ services:
 volumes:
   database:
   blobs:
-
