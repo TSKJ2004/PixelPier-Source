@@ -1,0 +1,15 @@
+node_modules/
+.env
+.env.*
+!.env.example
+.data/
+.test*/
+.cache/
+*.log
+*.tmp
+*.webm
+*.mp4
+.project-history/
+docs/
+*.pem
+*.key
