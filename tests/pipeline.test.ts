@@ -25,7 +25,35 @@ const fixture = createServer((req, res) => {
   let input = ''
   req.on('data', (chunk) => (input += chunk))
   req.on('end', () => {
-    const info = JSON.parse(JSON.parse(input).messages[1].content)
+    const payload = JSON.parse(input)
+    if (req.url === '/v1/responses') {
+      if (
+        req.headers.authorization !== 'Bearer fixture' ||
+        payload.model !== 'gpt-6.2-sol' ||
+        payload.input?.[0].role !== 'developer' ||
+        payload.store !== false ||
+        payload.messages
+      )
+        return res.writeHead(400).end()
+      const info = JSON.parse(payload.input[1].content)
+      if (info.idea === 'expired') return res.writeHead(401).end('private-error-text')
+      const value = info.plan
+        ? { waves: [23, 60, 80].map((lane) => ({ lane, tempo: 110, drift: 0 })) }
+        : info.feedback
+          ? localPlan(info.idea)
+          : { mode: 'unknown' }
+      return res.end(
+        JSON.stringify({
+          status: 'completed',
+          output: [
+            { type: 'reasoning' },
+            { type: 'message', content: [{ type: 'output_text', text: JSON.stringify(value) }] },
+          ],
+          usage: { total_tokens: 123 },
+        }),
+      )
+    }
+    const info = JSON.parse(payload.messages[1].content)
     const result = info.plan
       ? { waves: [15, 40, 85].map((lane) => ({ lane, tempo: 105, drift: 0 })) }
       : info.feedback && info.idea === 'repair'
@@ -109,6 +137,52 @@ test('model adapter with local fixture · repair once, stop after two repairs', 
       prompt === 'repair' ? 1 : 2,
     )
     if (prompt === 'fail') assert.throws(() => publish('artist-凌川', task))
+  }
+})
+test('Responses pipeline repairs invalid rules, reports usage and rejects expired keys', async () => {
+  const { MODEL_ENDPOINT, MODEL_NAME } = process.env
+  process.env.MODEL_ENDPOINT = 'http://127.0.0.1:14583/v1/responses'
+  process.env.MODEL_NAME = 'gpt-6.2-sol'
+  const owner = 'artist-凌川'
+  try {
+    const id = enqueue(owner, '太空飞船闪避 12 秒，3 条命', '', null, 'model')
+    await processOne(id)
+    const version = db.prepare('SELECT id FROM versions WHERE task=?').get(id)
+    assert.ok(version)
+    const { rules, waves } = JSON.parse((await store.get(version.id + '-manifest.json')).toString())
+    assert.deepEqual([rules.mode, rules.theme, rules.goal, rules.lives], ['dodge', 'space', 12, 3])
+    assert.equal(waves.length, 3)
+    const calls = db
+      .prepare("SELECT detail FROM steps WHERE task=? AND stage='模型调用' ORDER BY seq")
+      .all(id)
+    assert.equal(calls.length, 3)
+    assert.ok(calls.every((row) => String(row.detail).includes('123 tokens')))
+    assert.match(String(calls.at(-1)?.detail), /关卡 · Responses/)
+    const failed = enqueue(owner, 'expired', '', null, 'model')
+    await processOne(failed)
+    const trace = db.prepare('SELECT * FROM steps WHERE task=?').all(failed)
+    assert.match(JSON.stringify(trace), /401/)
+    assert.doesNotMatch(JSON.stringify(trace), /private-error-text|fixture|修复/)
+    assert.equal(db.prepare('SELECT status FROM tasks WHERE id=?').get(failed)?.status, 'failed')
+    assert.equal(db.prepare('SELECT id FROM versions WHERE task=?').get(failed), undefined)
+  } finally {
+    process.env.MODEL_ENDPOINT = MODEL_ENDPOINT
+    process.env.MODEL_NAME = MODEL_NAME
+  }
+})
+test('ordinary worker rejects public plaintext endpoints before sending credentials', async () => {
+  const { modelConfig, modelLeaseMs, modelTimeoutMs } = await import('../server/model.ts')
+  assert.ok(modelLeaseMs > 6 * modelTimeoutMs)
+  const previous = process.env.MODEL_ENDPOINT
+  try {
+    process.env.MODEL_ENDPOINT = 'http://example.invalid/v1/responses'
+    assert.throws(() => modelConfig(), /HTTPS/)
+    process.env.MODEL_ENDPOINT = 'https://example.invalid/v1'
+    assert.throws(() => modelConfig(), /补全/)
+    delete process.env.MODEL_ENDPOINT
+    assert.throws(() => modelConfig(), /MODEL_ENDPOINT/)
+  } finally {
+    process.env.MODEL_ENDPOINT = previous
   }
 })
 test('expired lease is reclaimed, output changes with intent', async () => {
