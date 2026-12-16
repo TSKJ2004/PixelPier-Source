@@ -13,6 +13,11 @@ import {
   Problem,
   type Task,
 } from './db.ts'
+import { oauthRoute } from './oauth.ts'
+import { community, linkRemix } from './community.ts'
+import { moderator, reportGame, reviewQueue, review } from './moderation.ts'
+import { checkQuota, insights, reserveUpload } from './usage.ts'
+import { composeIdea } from './ideas.ts'
 import { body, store } from './objects.ts'
 
 const derive = promisify(scrypt)
@@ -24,7 +29,8 @@ async function register(email: string, pass: string, name: string) {
   const encoded = salt + ':' + (await password(pass, salt))
   const owner = id()
   if (
-    !db.prepare('INSERT OR IGNORE INTO users VALUES(?,?,?,?)').run(owner, name, email, encoded).changes
+    !db.prepare('INSERT OR IGNORE INTO users VALUES(?,?,?,?)').run(owner, name, email, encoded)
+      .changes
   )
     throw new Problem(409, '此邮箱已注册')
   return owner
@@ -38,8 +44,9 @@ function session(req: IncomingMessage) {
   return hash(token)
 }
 async function input(req: IncomingMessage) {
-  if (!req.headers['content-type']?.startsWith('application/json')) throw new Problem(415, '需要 JSON')
-  const raw = await body(req, 8192)
+  if (!req.headers['content-type']?.startsWith('application/json'))
+    throw new Problem(415, '需要 JSON')
+  const raw = await body(req, 16384)
   try {
     const data = JSON.parse(raw.toString())
     if (!data || typeof data !== 'object') throw Error()
@@ -79,9 +86,13 @@ export function serveApi() {
         )
         .get(token, Date.now())
       const owner = user?.id as string
+      if (path.startsWith('/api/oauth/')) {
+        if (post) limit('oauth:' + req.headers['x-client'], 30)
+        return await oauthRoute(req, res, owner, token)
+      }
       if (get && path === '/api/me')
         return send({
-          user: user || null,
+          user: user ? { ...user, moderator: moderator(owner) } : null,
           provider: process.env.PROVIDER === 'model' ? 'model' : 'local',
         })
       if (post && path === '/api/logout') {
@@ -109,7 +120,10 @@ export function serveApi() {
         } else {
           const row = db.prepare('SELECT * FROM users WHERE email=?').get(email)
           const [salt, expected] = String(row?.password || 'invalid:' + '0'.repeat(128)).split(':')
-          if (!timingSafeEqual(Buffer.from(await password(pass, salt)), Buffer.from(expected)) || !row)
+          if (
+            !timingSafeEqual(Buffer.from(await password(pass, salt)), Buffer.from(expected)) ||
+            !row
+          )
             throw new Problem(401, '邮箱或密码有误')
           uid = row.id
         }
@@ -126,28 +140,23 @@ export function serveApi() {
         )
         return send({ ok: true })
       }
-      if (get && path === '/api/games')
-        return send(
-          db
-            .prepare(catalog + " WHERE g.id IS NOT NULL ORDER BY t.id LIKE 'seed-%',g.published DESC")
-            .all(),
-        )
-      const gameRoute = path.match(/^\/api\/games\/([a-f0-9-]+)$/)
-      if (get && gameRoute) {
-        const current = db.prepare(catalog + ' WHERE g.id=?').get(gameRoute[1])
-        if (!current) throw new Problem(404, '作品不存在')
-        return send(current)
-      }
+      if (await community(req, path, owner, send, limit)) return
       const versionRoute = path.match(
         /^\/api\/versions\/([a-f0-9-]+)(?:\/(manifest\.json|game\.js|scene\.png|sprite\.png|events))?$/,
       )
       if (versionRoute) {
         const [, version, file] = versionRoute
         const meta = db
-          .prepare(catalog + ' WHERE v.id=? AND (g.id IS NOT NULL OR t.owner=?)')
+          .prepare(
+            catalog +
+              ' WHERE v.id=? AND ((g.id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM holds WHERE game=g.id)) OR t.owner=?)',
+          )
           .get(version, owner || '')
         if (!meta) throw new Problem(404, '作品不存在或尚未发布')
-        if (get && !file) return send(meta)
+        if (get && !file) {
+          const { owner: authorId, ...visible } = meta
+          return send(visible)
+        }
         if (post && file === 'events') {
           limit('event:' + req.headers['x-client'], 180)
           const kind = (await input(req))('kind')
@@ -172,6 +181,18 @@ export function serveApi() {
         }
       }
       if (!owner) throw new Problem(401, '请先登录')
+      if (get && path === '/api/insights') return send(insights(owner))
+      if (get && path === '/api/review') return send(reviewQueue(owner))
+      const moderation = path.match(/^\/api\/games\/([a-f0-9-]+)\/(report|review)$/)
+      if (post && moderation) {
+        limit('moderation:' + owner, 20)
+        const handler = moderation[2] === 'review' ? review : reportGame
+        return send(handler(owner, moderation[1], await input(req)))
+      }
+      if (post && path === '/api/ideas') {
+        limit('idea:' + owner, 60)
+        return send(composeIdea((await input(req))('turns')))
+      }
       if (post && path === '/api/assets') {
         limit('image:' + owner, 12)
         const image = await body(req, 2 * 1024 * 1024)
@@ -186,16 +207,34 @@ export function serveApi() {
           image.toString('ascii', image.length - 8, image.length - 4) !== 'IEND'
         )
           throw new Problem(400, '请使用有效 PNG 图片，最大 2048 × 2048')
+        const digest = hash(image)
+        const prior = db
+          .prepare('SELECT id FROM assets WHERE owner=? AND digest=?')
+          .get(owner, digest)
+        if (prior) {
+          const old = await store.get(prior.id + '.png').catch(() => null)
+          if (old?.equals(image)) return send({ id: prior.id }, 201)
+        }
         const asset = id()
-        await store.put(asset + '.png', image)
-        db.prepare('INSERT INTO assets VALUES(?,?,?)').run(asset, owner, hash(image))
+        reserveUpload(asset, owner, image.length)
+        try {
+          await store.put(asset + '.png', image)
+          db.prepare('INSERT INTO assets VALUES(?,?,?)').run(asset, owner, digest)
+        } catch (error) {
+          db.prepare('DELETE FROM uploads WHERE asset=?').run(asset)
+          throw error
+        }
         return send({ id: asset }, 201)
       }
       if (get && path === '/api/tasks') return send(listRevisions(owner))
       if (post && path === '/api/tasks') {
         limit('task:' + owner, 12)
         const field = await input(req)
-        const prompt = field('prompt').trim(),
+        if (field('source') && (field('remix') || field('remixVersion')))
+          throw new Problem(400, '不能同时修改和改编')
+        const brief = field('turns') ? composeIdea(field('turns')) : null
+        const provider = process.env.PROVIDER === 'model' ? 'model' : 'local'
+        const prompt = brief?.prompt || field('prompt').trim(),
           title = field('title').trim()
         if (!prompt || prompt.length > 500 || title.length > 24)
           throw new Problem(400, '创意需为 1 至 500 字，标题最多 24 字')
@@ -204,9 +243,18 @@ export function serveApi() {
           prompt,
           title,
           field('asset') || null,
-          process.env.PROVIDER === 'model' ? 'model' : 'local',
+          provider,
           id(),
           field('source'),
+          (taskId, root) => {
+            checkQuota(owner, provider)
+            linkRemix(taskId, root, field('remix'), field('remixVersion'))
+            if (brief)
+              db.prepare('INSERT INTO briefs VALUES(?,?)').run(
+                taskId,
+                JSON.stringify(brief.transcript),
+              )
+          },
         )
         return send({ id: task }, 202)
       }
@@ -223,7 +271,24 @@ export function serveApi() {
           limit('task:' + owner, 12)
           if (row.status !== 'failed') throw new Problem(409, '仅失败任务可以重试')
           return send(
-            { id: enqueue(owner, row.prompt, row.title, row.asset, row.provider, id(), task) },
+            {
+              id: enqueue(
+                owner,
+                row.prompt,
+                row.title,
+                row.asset,
+                row.provider,
+                id(),
+                task,
+                (next) => {
+                  checkQuota(owner, row.provider)
+                  db.prepare('INSERT INTO briefs SELECT ?,transcript FROM briefs WHERE task=?').run(
+                    next,
+                    task,
+                  )
+                },
+              ),
+            },
             202,
           )
         }

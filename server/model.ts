@@ -26,11 +26,18 @@ export function modelConfig() {
   return { key, model, url, responses }
 }
 
+export type Usage = {
+  model: string
+  duration: number
+  input?: number
+  output?: number
+  total?: number
+}
 export type ModelCall = (
   instruction: string,
   data: object,
   firstText?: () => void,
-) => Promise<{ result: unknown; stats: string }>
+) => Promise<{ result: unknown; stats: string; usage?: Usage }>
 export const askModel: ModelCall = (instruction, data, firstText) =>
   sendRequest(modelConfig(), instruction, data, firstText)
 
@@ -124,5 +131,12 @@ async function sendRequest(
   } catch {
     result = null // The planner can repair invalid JSON within its existing attempt budget.
   }
-  return { result, stats }
+  const usage: Usage = {
+    model,
+    duration: Date.now() - start,
+    total,
+    input: payload.usage?.input_tokens ?? payload.usage?.prompt_tokens,
+    output: payload.usage?.output_tokens ?? payload.usage?.completion_tokens,
+  }
+  return { result, stats, usage }
 }

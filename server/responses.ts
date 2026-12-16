@@ -5,7 +5,13 @@ export type Payload = {
   status?: string
   output?: { type: string; content?: TextPart[] }[]
   choices?: { message?: { content?: string } }[]
-  usage?: { total_tokens?: number }
+  usage?: {
+    total_tokens?: number
+    input_tokens?: number
+    output_tokens?: number
+    prompt_tokens?: number
+    completion_tokens?: number
+  }
 }
 type ServerEvent = { type?: string; delta?: unknown; text?: unknown; response?: Payload }
 

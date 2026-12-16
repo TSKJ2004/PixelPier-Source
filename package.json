@@ -10,6 +10,9 @@
     "start": "node --env-file-if-exists=.env server/start.ts",
     "test": "node --test tests/*.test.ts",
     "verify": "node scripts/verify.ts",
+    "verify:studio": "node scripts/verify-studio.ts",
+    "verify:compose": "node scripts/verify-compose.ts",
+    "verify:services": "node scripts/verify-compose.ts --node",
     "art": "node scripts/art.ts"
   },
   "devDependencies": {

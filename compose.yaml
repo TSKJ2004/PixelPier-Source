@@ -2,6 +2,9 @@ name: pixelpier
 x-app: &app
   build: .
   restart: unless-stopped
+  mem_limit: 512m
+  cpus: 1.0
+  pids_limit: 128
 x-env: &env
   DATA_DIR: /data
   STORE_URL: http://objects:4382
@@ -27,6 +30,15 @@ services:
     environment:
       <<: *env
       ROLE: api
+      OAUTH_ORIGIN: ${OAUTH_ORIGIN:-http://localhost:4380}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      MODERATOR_ID: ${MODERATOR_ID:-}
+      MAX_ACTIVE_TASKS: ${MAX_ACTIVE_TASKS:-3}
+      MAX_MODEL_TASKS_24H: ${MAX_MODEL_TASKS_24H:-20}
+      MAX_UPLOAD_MB_24H: ${MAX_UPLOAD_MB_24H:-32}
       BIND: 0.0.0.0
     volumes: [database:/data]
     depends_on:
@@ -41,6 +53,8 @@ services:
     environment:
       <<: *env
       ROLE: worker
+      MODEL_INPUT_USD_PER_M: ${MODEL_INPUT_USD_PER_M:-}
+      MODEL_OUTPUT_USD_PER_M: ${MODEL_OUTPUT_USD_PER_M:-}
       MODEL_ENDPOINT: ${MODEL_ENDPOINT:-}
       MODEL_NAME: ${MODEL_NAME:-}
       MODEL_API_KEY: ${MODEL_API_KEY:-}

@@ -36,6 +36,11 @@ try {
   assert.match(log, /PixelPier http/)
   browser = await chromium.launch({
     headless: true,
+    args: [
+      '--disable-backgrounding-occluded-windows',
+      '--disable-renderer-backgrounding',
+      '--disable-background-timer-throttling',
+    ],
     channel: process.env.BROWSER_CHANNEL || 'msedge',
   })
   const page = await browser.newPage({ viewport: { width: 1360, height: 840 } })
@@ -113,7 +118,7 @@ try {
   await click('.auth')
   await pause()
   await click('#demo')
-  await page.getByText('星野', { exact: true }).waitFor()
+  await page.locator('nav .auth').filter({ hasText: '星野' }).waitFor()
   await pause()
   await click('a[href="#create"]')
   await page.fill('[name=title]', '流星信使')
@@ -158,18 +163,23 @@ try {
   assert.ok(keys.includes(version + '-sprite.png'))
   await pause()
   const canvas = page.frameLocator('iframe').locator('canvas')
-  await canvas.click()
-  await page.keyboard.down('ArrowRight')
-  await wait(480)
-  await page.keyboard.up('ArrowRight')
-  await shot('play')
   const db = new DatabaseSync(dir + '/pier.db', { readOnly: true })
   const events = () =>
     db
       .prepare('SELECT kind FROM events WHERE version=? ORDER BY seq')
       .all(version)
       .map((e) => e.kind)
-  for (let i = 0; i < 70 && !events().includes('win'); i++) await wait(100)
+  for (let attempt = 0; attempt < 3 && !events().includes('start'); attempt++) {
+    await canvas.click({ delay: 80 })
+    if (attempt === 1) await page.keyboard.press('Space')
+    for (let i = 0; i < 12 && !events().includes('start'); i++) await wait(100)
+  }
+  assert.ok(events().includes('start'), 'No game start event')
+  await page.keyboard.down('ArrowRight')
+  await wait(480)
+  await page.keyboard.up('ArrowRight')
+  await shot('play')
+  for (let i = 0; i < 300 && !events().includes('win'); i++) await wait(100)
   assert.ok(events().includes('win'), JSON.stringify(events()))
   await shot('win')
   await pause()
@@ -247,7 +257,7 @@ try {
   writeFileSync(out + 'trace.json', JSON.stringify(evidence, null, 2))
   async function evidencePage(title: string, body: string, name: string) {
     await page.setContent(
-      '<style>body{padding:54px 64px;background:#121222;color:#f7f6ff;font:22px Microsoft YaHei}h1{color:#c0aafa}pre{font:20px/1.65 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}</style><h1></h1><pre></pre>',
+      '<style>body{padding:54px 64px;background:#121222;color:#f7f6ff;font:22px Microsoft YaHei}h1{color:#c0aafa}pre{font:18px/1.56 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}</style><h1></h1><pre></pre>',
     )
     await page.locator('h1').evaluate((el, t) => (el.textContent = t), title)
     await page.locator('pre').evaluate((el, t) => (el.textContent = t), body)

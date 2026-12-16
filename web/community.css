@@ -1,0 +1,217 @@
+.community-card,
+.game-overview article {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: 17px;
+  border: 1px solid #ffffff0c;
+  background: var(--panel);
+  overflow: hidden;
+  transition:
+    border-color 0.2s,
+    transform 0.2s;
+}
+.community-card:focus-within,
+.community-card:hover {
+  border-color: #8970c5;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .community-card:hover {
+    transform: translateY(-3px);
+  }
+}
+.community-card .card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  transform: none;
+}
+.community-card .card:focus-visible,
+.overview-art:focus-visible {
+  outline-offset: -3px;
+}
+.community-card .details {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding-bottom: 12px;
+}
+.community-card .details p {
+  flex: 1;
+}
+.community-card:nth-child(3n + 2) i {
+  background: #256059;
+  color: #93ffde;
+}
+.community-card:nth-child(3n) i {
+  background: #69415c;
+  color: #ffceda;
+}
+.byline > span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.byline time,
+.byline i {
+  flex: none;
+}
+.game-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 13px;
+  gap: 0 14px;
+  min-height: 46px;
+  font-variant-numeric: tabular-nums;
+  color: #bfbad6;
+}
+.community-card .game-actions {
+  border-top: 1px solid var(--line);
+  margin: 0 20px;
+}
+.game-actions button,
+.game-actions a {
+  min-width: 42px;
+  min-height: 42px;
+  gap: 6px;
+}
+.game-actions button[aria-pressed='true'] svg {
+  fill: currentColor;
+}
+.game-actions a:hover,
+.game-actions button:hover,
+.game-actions [data-reaction='favorite'][aria-pressed='true'] {
+  color: var(--accent);
+}
+.game-actions [data-reaction='like'][aria-pressed='true'] {
+  color: #ff92ac;
+}
+.game-actions .more-link {
+  margin-left: auto;
+  gap: 3px;
+}
+.stage .game-actions {
+  gap: 0 22px;
+  margin-top: 8px;
+  font-size: 14px;
+}
+.remix-credit {
+  color: var(--dim);
+  overflow-wrap: anywhere;
+  margin-top: 8px;
+  font-size: 13px;
+}
+.remix-credit a {
+  color: var(--accent);
+  display: inline;
+}
+.remix-credit a:hover,
+.game-overview a.muted:hover {
+  text-decoration: underline;
+}
+.game-overview {
+  max-width: 1060px;
+  margin: auto;
+}
+.game-overview article {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(340px, 1fr);
+  margin: 18px 0;
+}
+.overview-art {
+  position: relative;
+  display: block;
+}
+.overview-art img {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  object-fit: cover;
+}
+.overview-art .pill {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+}
+.overview-copy {
+  padding: 28px 28px 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.overview-copy h1 {
+  font-size: clamp(24px, 3vw, 32px);
+  line-height: 1.3;
+}
+.overview-copy .byline {
+  margin-top: 10px;
+}
+.overview-copy p {
+  color: #d3cfe6;
+  margin: 20px 0;
+}
+.overview-links {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.overview-links .primary {
+  margin: 0;
+  flex: 1;
+  padding: 0 12px;
+}
+.overview-links .remix-action {
+  color: #d7c9ff;
+  padding: 0 16px;
+  border: 1px solid #554377;
+  border-radius: 12px;
+}
+.overview-links .remix-action:hover {
+  background: #33294f;
+}
+.overview-copy .game-actions {
+  border-top: 1px solid var(--line);
+}
+[data-favorites] .bar {
+  margin-top: 0;
+}
+[data-favorites] output {
+  font-size: 14px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+[data-favorites] .empty a {
+  color: var(--accent);
+  margin-top: 16px;
+}
+@media (max-width: 800px) {
+  .game-overview article {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .overview-art {
+    aspect-ratio: 2.05;
+  }
+  .overview-copy {
+    padding: 20px 20px 6px;
+  }
+}
+@media (max-width: 480px) {
+  .stage .game-actions {
+    font-size: 13px;
+    gap: 0 12px;
+  }
+}
+@media (max-width: 360px) {
+  .stage .game-actions .more-link svg {
+    display: none;
+  }
+  .stage .game-actions {
+    gap: 0 8px;
+  }
+}

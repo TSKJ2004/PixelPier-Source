@@ -1,0 +1,101 @@
+.auth span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 620px) {
+  .auth svg {
+    display: none;
+  }
+}
+.conversation {
+  max-height: 230px;
+  overflow: auto;
+  margin-top: 14px;
+  padding: 0 6px;
+  scrollbar-width: thin;
+}
+.panel .turn,
+.panel .answer {
+  padding: 10px 13px;
+  max-width: 91%;
+  border-radius: 12px;
+  line-height: 1.7;
+  color: #e5dfff;
+  overflow-wrap: anywhere;
+  margin: 10px 0;
+}
+.panel .turn {
+  margin-left: auto;
+  background: #493475;
+  border-bottom-right-radius: 3px;
+}
+.panel .answer {
+  background: #26263b;
+  border-bottom-left-radius: 3px;
+}
+.chattools,
+.shortcuts {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 13px;
+  margin: 10px 0;
+}
+.chattools span {
+  color: var(--dim);
+  margin-right: auto;
+}
+.chattools button,
+.shortcuts a,
+.shortcuts button {
+  padding: 8px 13px;
+  border: 1px solid #574876;
+  color: #dbcbff;
+  border-radius: 9px;
+  background: #29233e;
+}
+.chattools button:hover,
+.shortcuts a:hover,
+.shortcuts button:hover {
+  background: #463864;
+}
+.insights,
+.review a,
+#report {
+  font-size: 14px;
+  color: #cbb7ff;
+}
+.insights {
+  margin: 16px 0;
+}
+.insights p,
+.insights small {
+  color: var(--dim);
+  line-height: 1.7;
+}
+#report {
+  background: none;
+  color: var(--dim);
+  margin-bottom: 10px;
+}
+#report:hover {
+  color: #ffc2b6;
+}
+.review h3 {
+  margin-bottom: 8px;
+}
+.review p,
+.library details,
+dialog h2 {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  .chattools span {
+    width: 100%;
+  }
+  .chattools button {
+    flex: 1;
+  }
+}

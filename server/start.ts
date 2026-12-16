@@ -19,7 +19,7 @@ function frontend() {
     res.on('finish', () => console.log('web', req.method, path, res.statusCode))
     if (path.startsWith('/api/')) {
       const proxy = request(
-        api + path,
+        api + req.url!,
         { method: req.method, headers: { ...req.headers, 'x-client': req.socket.remoteAddress } },
         (upstream) => {
           res.writeHead(upstream.statusCode!, upstream.headers)

@@ -39,6 +39,25 @@ CREATE TABLE IF NOT EXISTS releases(
  version TEXT NOT NULL REFERENCES versions, time INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS project_releases ON releases(root,seq);
 CREATE INDEX IF NOT EXISTS version_releases ON releases(version,time);
+CREATE TABLE IF NOT EXISTS briefs(
+ task TEXT PRIMARY KEY REFERENCES tasks, transcript TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS holds(
+ game TEXT PRIMARY KEY REFERENCES games, reason TEXT NOT NULL, time INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS reports(
+ seq INTEGER PRIMARY KEY, game TEXT NOT NULL REFERENCES games, version TEXT NOT NULL REFERENCES versions,
+ owner TEXT NOT NULL REFERENCES users, reason TEXT NOT NULL, time INTEGER NOT NULL, resolved INTEGER);
+CREATE UNIQUE INDEX IF NOT EXISTS pending_reports ON reports(version,owner) WHERE resolved IS NULL;
+CREATE TABLE IF NOT EXISTS decisions(
+ seq INTEGER PRIMARY KEY, game TEXT NOT NULL REFERENCES games, version TEXT NOT NULL REFERENCES versions,
+ actor TEXT NOT NULL REFERENCES users, action TEXT NOT NULL, reason TEXT NOT NULL, time INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS model_usage(
+ seq INTEGER PRIMARY KEY, task TEXT NOT NULL REFERENCES tasks, stage TEXT, model TEXT, time INTEGER,
+ duration INTEGER, input INTEGER, output INTEGER, total INTEGER, usd REAL);
+CREATE INDEX IF NOT EXISTS task_usage ON model_usage(task);
+CREATE INDEX IF NOT EXISTS owner_tasks ON tasks(owner,created);
+CREATE TABLE IF NOT EXISTS uploads(
+ asset TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES users, bytes INTEGER, time INTEGER);
+CREATE INDEX IF NOT EXISTS owner_uploads ON uploads(owner,time);
 CREATE TABLE IF NOT EXISTS events(
  seq INTEGER PRIMARY KEY, version TEXT REFERENCES versions, kind TEXT, time INTEGER);
 `)
@@ -89,6 +108,7 @@ export function enqueue(
   provider: string,
   taskId: string = id(),
   source?: string,
+  onCreate?: (taskId: string, root: string) => void,
 ) {
   if (asset && !db.prepare('SELECT 1 FROM assets WHERE id=? AND owner=?').get(asset, owner))
     throw new Problem(400, '素材不可用')
@@ -107,6 +127,7 @@ export function enqueue(
       'INSERT INTO tasks(id,owner,prompt,title,asset,provider,created) VALUES(?,?,?,?,?,?,?)',
     ).run(taskId, owner, prompt, title, asset, provider, Date.now())
     db.prepare('INSERT INTO revisions(task,root) VALUES(?,?)').run(taskId, root)
+    onCreate?.(taskId, root)
     return taskId
   })
 }
@@ -129,6 +150,19 @@ export function taskDetails(owner: string, task: string) {
     if (!row) throw new Problem(404, '未找到该任务')
     return {
       ...row,
+      transcript: JSON.parse(
+        String(
+          db.prepare('SELECT transcript FROM briefs WHERE task=?').get(task)?.transcript ?? '[]',
+        ),
+      ),
+      usage: db
+        .prepare(
+          'SELECT stage,model,duration,input,output,total,usd FROM model_usage WHERE task=? ORDER BY seq',
+        )
+        .all(task),
+      hold: db
+        .prepare('SELECT reason FROM holds WHERE game=?')
+        .get(currentRelease(task)?.game ?? '')?.reason,
       revisions: listRevisions(owner, task),
       release: String(currentRelease(task)?.seq ?? 0),
       steps: db.prepare('SELECT * FROM steps WHERE task=? ORDER BY seq').all(task),
@@ -150,6 +184,7 @@ export function listRevisions(owner: string, task?: string) {
     .prepare(
       `SELECT t.*,
     r.root,v.id version,v.theme,v.title displayTitle,v.summary,g.published,
+    EXISTS(SELECT 1 FROM holds h WHERE h.game=g.id) held,
     (SELECT max(time) FROM releases WHERE releases.version=v.id) lastPublished,
     (SELECT count(*) FROM events e WHERE e.version=v.id AND kind='start') plays,
     (SELECT count(*) FROM events e WHERE e.version=v.id AND kind='win') wins
@@ -164,8 +199,10 @@ export function publish(owner: string, task: string, expected = '') {
   return transaction(() => {
     const version = db.prepare(catalog + ' WHERE t.id=? AND t.owner=?').get(task, owner)
     if (!version) throw new Problem(404, '没有可发布的版本')
-    if (version.game) return version
     const previous = currentRelease(task)
+    if (previous && db.prepare('SELECT 1 FROM holds WHERE game=?').get(previous.game))
+      throw new Problem(403, '作品已下架，恢复后才可以发布或回滚')
+    if (version.game) return version
     // The sequence also detects A → B → A while the creator's preview is open.
     if ((previous || expected) && String(previous?.seq ?? 0) !== expected)
       throw new Problem(409, '线上版本已变化，请刷新预览后再发布')
