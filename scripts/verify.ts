@@ -34,7 +34,10 @@ let browser, video
 try {
   for (let i = 0; i < 80 && !log.includes('PixelPier http'); i++) await wait(100)
   assert.match(log, /PixelPier http/)
-  browser = await chromium.launch({ headless: true, channel: process.env.BROWSER_CHANNEL || 'msedge' })
+  browser = await chromium.launch({
+    headless: true,
+    channel: process.env.BROWSER_CHANNEL || 'msedge',
+  })
   const page = await browser.newPage({ viewport: { width: 1360, height: 840 } })
   const errors: string[] = []
   page.on('pageerror', (error) => {
@@ -57,7 +60,12 @@ try {
   })
   await page.goto(url)
   await page.waitForSelector('.card')
-  assert.equal(await page.locator('.card').count(), 6)
+  assert.equal(await page.locator('.card').count(), 7)
+  await page
+    .locator('.card')
+    .filter({ hasText: '月下守夜人' })
+    .getByText('闪避 · AI 生成')
+    .waitFor()
   await shot('home')
   if (record) {
     video = spawn(
@@ -206,7 +214,7 @@ try {
   await click('#publish')
   await page.locator('.card').first().getByText('流星信使 · 进阶', { exact: true }).waitFor()
   assert.equal((await readLive()).id, second.id)
-  assert.equal(await page.locator('.card').count(), 7)
+  assert.equal(await page.locator('.card').count(), 8)
   await pause()
   await click('a[href="#mine"]')
   await click('.row')
@@ -218,7 +226,7 @@ try {
   await click('#publish')
   await page.locator('.card').first().getByText('流星信使', { exact: true }).waitFor()
   assert.equal((await readLive()).id, version)
-  assert.equal(await page.locator('.card').count(), 7)
+  assert.equal(await page.locator('.card').count(), 8)
   const releases = db
     .prepare('SELECT seq,game,version FROM releases WHERE game=? ORDER BY seq')
     .all(game)
@@ -297,7 +305,7 @@ try {
   const visitor = await browser.newPage({ viewport: { width: 390, height: 844 } })
   await visitor.goto(url)
   await visitor.waitForSelector('.card')
-  assert.equal(await visitor.locator('.card').count(), 7)
+  assert.equal(await visitor.locator('.card').count(), 8)
   assert.ok(await visitor.evaluate(() => document.body.scrollWidth <= innerWidth))
   await visitor.screenshot({ path: out + 'mobile.png' })
   const links = await visitor.locator('.card').evaluateAll((nodes) => nodes.map((n) => n.href))
@@ -311,7 +319,7 @@ try {
   }
   assert.deepEqual(errors, [])
   console.log(
-    'PASS login/create/reload/publish/play/win/edit/release/rollback/retry and 7 mobile launches',
+    'PASS login/create/reload/publish/play/win/edit/release/rollback/retry and 8 mobile launches',
   )
 } finally {
   video?.kill()

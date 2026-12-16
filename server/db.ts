@@ -119,7 +119,7 @@ export function step(task: string, stage: string, detail: string) {
   )
   console.info(JSON.stringify({ task, stage, detail }))
 }
-export const catalog = `SELECT g.id game,g.published,v.*,u.name author,t.owner,
+export const catalog = `SELECT g.id game,g.published,v.*,u.name author,t.owner,t.provider,
  (SELECT count(*) FROM events e WHERE e.version=v.id AND kind='start') plays
  FROM versions v JOIN tasks t ON t.id=v.task JOIN users u ON u.id=t.owner
  LEFT JOIN games g ON g.version=v.id`

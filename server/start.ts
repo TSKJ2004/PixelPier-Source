@@ -56,6 +56,8 @@ if (role === 'api' || role === 'all') {
   const { seed } = await import('./agent.ts')
   await demo()
   await seed()
+  const { installShowcase } = await import('./showcase.ts')
+  await installShowcase()
   serveApi()
 }
 

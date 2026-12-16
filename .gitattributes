@@ -1,3 +1,6 @@
 * text=auto eol=lf
 *.png binary
 *.mp4 binary
+# Preserve the archived release byte for byte, including its original final CRLF.
+server/showcase/game.js -text whitespace=cr-at-eol
+server/showcase/manifest.json -text

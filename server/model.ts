@@ -1,3 +1,5 @@
+import { ModelProtocolError, readResponsesStream, type Payload } from './responses.ts'
+
 // Budget for 2 stages with up to 3 attempts each, plus storage and scheduling.
 export const modelTimeoutMs = 90000
 export const modelLeaseMs = 6 * modelTimeoutMs + 60000
@@ -24,37 +26,46 @@ export function modelConfig() {
   return { key, model, url, responses }
 }
 
-type Part = { type: string; text?: string }
-type Item = { type: string; content?: Part[] }
-type Payload = {
-  status?: string
-  output?: Item[]
-  choices?: { message?: { content?: string } }[]
-  usage?: { total_tokens?: number }
-}
-
-export function askModel(instruction: string, data: object) {
-  return sendRequest(modelConfig(), instruction, data)
-}
+export type ModelCall = (
+  instruction: string,
+  data: object,
+  firstText?: () => void,
+) => Promise<{ result: unknown; stats: string }>
+export const askModel: ModelCall = (instruction, data, firstText) =>
+  sendRequest(modelConfig(), instruction, data, firstText)
 
 async function sendRequest(
   config: ReturnType<typeof modelConfig>,
   instruction: string,
   data: object,
+  firstText?: () => void,
 ) {
   const { key, model, url, responses } = config
   const user = { role: 'user', content: JSON.stringify(data) }
   const body = responses
-    ? { model, store: false, input: [{ role: 'developer', content: instruction }, user] }
+    ? {
+        model,
+        store: false,
+        stream: true,
+        input: [
+          { role: 'developer', content: [{ type: 'input_text', text: instruction }] },
+          { role: 'user', content: [{ type: 'input_text', text: user.content }] },
+        ],
+      }
     : { model, messages: [{ role: 'system', content: instruction }, user] }
   const start = Date.now()
   let payload: Payload
+  let events = 0
   try {
     const response = await fetch(url, {
       method: 'POST',
       signal: AbortSignal.timeout(modelTimeoutMs),
       redirect: 'error',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + key,
+        ...(responses ? { Accept: 'text/event-stream' } : {}),
+      },
       body: JSON.stringify(body),
     })
     if (!response.ok) {
@@ -69,8 +80,16 @@ async function sendRequest(
       )[response.status]
       throw Error('模型服务返回 HTTP ' + response.status + (hint ? '，' + hint : ''))
     }
-    payload = await response.json()
+    if (
+      responses &&
+      response.headers.get('content-type')?.toLowerCase().startsWith('text/event-stream')
+    ) {
+      const stream = await readResponsesStream(response, firstText)
+      payload = stream.payload
+      events = stream.count
+    } else payload = await response.json()
   } catch (e) {
+    if (e instanceof ModelProtocolError) throw e
     if (e instanceof Error && e.message.startsWith('模型服务返回 HTTP ')) throw e
     if (e instanceof SyntaxError) throw Error('模型未返回 JSON，请核对协议和接口路径')
     if (e instanceof Error && e.name === 'TimeoutError') throw Error('模型请求超时')
@@ -90,9 +109,11 @@ async function sendRequest(
       .join('')
   }
   if (typeof raw !== 'string' || !raw.trim()) throw Error('模型未返回文本，请核对模型协议')
+  if (raw.includes(key) && key.length >= 16) throw Error('模型输出包含敏感数据')
   const total = payload.usage?.total_tokens
   const stats =
     (responses ? 'Responses' : 'Chat Completions') +
+    (events ? ' · 流式 ' + events + ' 个事件' : '') +
     ' · ' +
     (Date.now() - start) +
     ' ms' +

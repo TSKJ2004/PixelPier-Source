@@ -31,26 +31,42 @@ const fixture = createServer((req, res) => {
         req.headers.authorization !== 'Bearer fixture' ||
         payload.model !== 'gpt-6.2-sol' ||
         payload.input?.[0].role !== 'developer' ||
+        payload.stream !== true ||
+        req.headers.accept !== 'text/event-stream' ||
         payload.store !== false ||
         payload.messages
       )
         return res.writeHead(400).end()
-      const info = JSON.parse(payload.input[1].content)
+      const info = JSON.parse(payload.input[1].content[0].text)
       if (info.idea === 'expired') return res.writeHead(401).end('private-error-text')
       const value = info.plan
         ? { waves: [23, 60, 80].map((lane) => ({ lane, tempo: 110, drift: 0 })) }
         : info.feedback
           ? localPlan(info.idea)
           : { mode: 'unknown' }
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+      res.write(
+        'data: ' +
+          JSON.stringify({ type: 'response.output_text.delta', delta: JSON.stringify(value) }) +
+          '\n\n',
+      )
       return res.end(
-        JSON.stringify({
-          status: 'completed',
-          output: [
-            { type: 'reasoning' },
-            { type: 'message', content: [{ type: 'output_text', text: JSON.stringify(value) }] },
-          ],
-          usage: { total_tokens: 123 },
-        }),
+        'data: ' +
+          JSON.stringify({
+            type: 'response.completed',
+            response: {
+              status: 'completed',
+              output: [
+                { type: 'reasoning' },
+                {
+                  type: 'message',
+                  content: [{ type: 'output_text', text: JSON.stringify(value) }],
+                },
+              ],
+              usage: { total_tokens: 123 },
+            },
+          }) +
+          '\n\n',
       )
     }
     const info = JSON.parse(payload.messages[1].content)
@@ -262,4 +278,33 @@ test('catch balance bounds keyboard travel across the initial spawn and the loop
     assert.ok(move <= 310 * 0.55)
     previous = wave.lane
   }
+})
+
+test('the archived Create release installs once, with original models steps, bytes and zero local plays', async () => {
+  const { demo } = await import('../server/api.ts')
+  const { installShowcase } = await import('../server/showcase.ts')
+  const { hash } = await import('../server/db.ts')
+  const record = JSON.parse(readFileSync('server/showcase/record.json', 'utf8'))
+  const guest = client()
+  const before = (await guest('games')).length
+  await demo()
+  await installShowcase()
+  await installShowcase()
+  assert.equal((await guest('games')).length, before + 1)
+  const game = await guest('games/' + record.game)
+  assert.equal(game.task, record.task)
+  assert.equal(game.provider, 'model')
+  assert.equal(game.id, record.version)
+  assert.equal(game.plays, 0)
+  assert.equal(hash(await store.get(game.id + '-manifest.json')), record.digest)
+  const author = client()
+  await author('login', { email: 'demo@pier.test', password: 'pixel2026' })
+  const original = await author('tasks/' + record.task)
+  assert.equal(original.steps.filter((s) => s.stage === '模型调用').length, 2)
+  assert.equal(original.revisions.length, 1)
+  const { id } = await author('tasks', { prompt: '月下跳跃 5 次', source: record.task }, 202)
+  await processOne(id)
+  const updated = await author('tasks/' + id + '/publish', { release: original.release })
+  await installShowcase()
+  assert.equal((await guest('games/' + record.game)).id, updated.id)
 })

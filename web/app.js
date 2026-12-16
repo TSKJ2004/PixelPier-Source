@@ -144,7 +144,7 @@ function filterGames() {
     list
       .map(
         (g) => `<a class="card" href="#game/${g.game}">
-    <div class="cover"><img alt="" src="/art/${g.theme}.png"><span class="pill">${modes[g.mode]}</span>
+    <div class="cover"><img alt="" src="/art/${g.theme}.png"><span class="pill">${modes[g.mode]}${g.provider === 'model' ? ' · AI 生成' : ''}</span>
     <span class="playhover">${icon('play', 24)}</span></div>
     <div class="details"><h3>${escape(g.title)}</h3><p>${escape(g.summary)}</p>
     <div class="byline"><i>${escape(g.author.slice(0, 1))}</i>${escape(g.author)}<time>${date(g.published)}</time></div></div></a>`,
@@ -321,6 +321,7 @@ function historyPanel(t) {
 }
 function logs(t) {
   return `<section class="panel steps"><h3>生成记录 · ${t.provider === 'model' ? '模型' : '离线规则'}</h3>
+    ${t.provider === 'model' ? '<p class="note">玩法规划决定胜负规则，关卡设计根据规则安排出场顺序。模型完成输出后再校验并构建。</p>' : ''}
     <p>${escape(t.prompt)}</p><code>${t.id}</code>
     ${t.steps.map((s) => `<article><b>${escape(s.stage)}</b> <time>${new Date(s.time).toLocaleTimeString()}</time><p>${escape(s.detail)}</p></article>`).join('')}</section>`
 }
@@ -362,7 +363,7 @@ async function play(meta, signal, t) {
     ${t ? `<a class="edit" href="#create/${t.id}">${icon('edit', 16)}继续修改</a>` : ''}
     ${t && !meta.published ? `<button class="primary" disabled id="publish">${action}</button>` : ''}</div></div>
     <div class="screen"><div class="loader">正在加载并校验远端文件…</div></div>
-    <p>${escape(meta.summary)} · ${escape(meta.author)} · ${meta.published ? '已发布' : '仅自己可见'}</p>
+    <p>${escape(meta.summary)} · ${meta.provider === 'model' ? 'AI 生成 · ' : ''}${escape(meta.author)} · ${meta.published ? '已发布' : '仅自己可见'}</p>
     <div id="rules" hidden></div>
     <details><summary>运行信息</summary><code>版本 ${meta.id}<br>SHA-256 ${meta.digest}<br>/api/${root}/manifest.json</code></details>
     ${t ? historyPanel(t) + logs(t) : ''}</section>`
@@ -397,7 +398,9 @@ async function play(meta, signal, t) {
     publish.onclick = async () => {
       if (
         live &&
-        !window.confirm(`${action}后，原作品链接将打开当前预览。确认替换《${live.displayTitle}》吗？`)
+        !window.confirm(
+          `${action}后，原作品链接将打开当前预览。确认替换《${live.displayTitle}》吗？`,
+        )
       )
         return
       publish.disabled = true

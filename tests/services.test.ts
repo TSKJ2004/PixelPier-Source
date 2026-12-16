@@ -77,11 +77,11 @@ test('four processes · storage outage, task retry, publish failure and recovery
     await stop(restored)
     const publishPath = 'tasks/' + retry.id + '/publish'
     assert.equal((await post(publishPath)).status, 503)
-    assert.equal((await (await fetch(url + 'games')).json()).length, 6)
+    assert.equal((await (await fetch(url + 'games')).json()).length, 7)
     start('objects')
     await ready(store + '/health')
     assert.equal((await post(publishPath)).status, 200)
-    assert.equal((await (await fetch(url + 'games')).json()).length, 7)
+    assert.equal((await (await fetch(url + 'games')).json()).length, 8)
   } finally {
     await Promise.all(Array.from(children, stop))
   }
