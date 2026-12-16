@@ -30,6 +30,7 @@ function frontend() {
       req.pipe(proxy)
       return
     }
+    if (path === '/favicon.ico') return res.writeHead(204).end()
     const file = path === '/' ? '/index.html' : path
     if (!/^\/(art\/)?[a-z0-9-]+\.(html|css|js|png)$/.test(file)) return res.writeHead(404).end()
     try {

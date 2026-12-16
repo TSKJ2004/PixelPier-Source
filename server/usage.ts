@@ -70,12 +70,36 @@ export function reserveUpload(asset: string, owner: string, bytes: number) {
     db.prepare('INSERT INTO uploads VALUES(?,?,?,?)').run(asset, owner, bytes, Date.now())
   })
 }
+// Optional timings are client observations. Keep self-reports separate from billing.
+export function saveEvent(version: string, kind: string, field: (key: string) => string) {
+  const values = ['manifestMs', 'bundleMs', 'bootMs', 'bytes', 'reused'].map((k) => field(k))
+  const measured = kind === 'loaded' && values.some(Boolean)
+  if (
+    measured &&
+    values.some((v, i) => !/^\d{1,8}$/.test(v) || Number(v) > (i < 3 ? 60000 : 8 * 1024 * 1024))
+  )
+    throw new Problem(400, '加载统计字段无效')
+  transaction(() => {
+    const { lastInsertRowid } = db
+      .prepare('INSERT INTO events(version,kind,time) VALUES(?,?,?)')
+      .run(version, kind, Date.now())
+    if (measured)
+      db.prepare('INSERT INTO load_metrics VALUES(?,?,?,?,?,?)').run(
+        lastInsertRowid,
+        ...values.map(Number),
+      )
+  })
+}
 export function insights(owner: string) {
   const query = (sql: string) => db.prepare(sql).get(owner)
   return {
     quota: limits(owner),
     generation: query(`SELECT count(*) finished,round(avg(finished-created)) avgMs
       FROM tasks WHERE owner=? AND finished IS NOT NULL AND status IN ('succeeded','failed')`),
+    performance:
+      query(`SELECT count(*) AS samples,round(avg(m.manifestMs+m.bundleMs+m.bootMs)) AS avgMs,
+      sum(m.bytes) AS bytes,sum(m.reused) AS reused FROM load_metrics m JOIN events e ON m.event=e.seq
+      JOIN versions v ON v.id=e.version JOIN tasks t ON t.id=v.task WHERE t.owner=?`),
     loading: query(`SELECT count(*) attempts,count(*) FILTER (WHERE e.kind='loaded') loaded
       FROM events e JOIN versions v ON v.id=e.version JOIN tasks t ON v.task=t.id
       WHERE t.owner=? AND e.kind IN ('loaded','failed')`),

@@ -217,3 +217,130 @@ test('reported games leave every public path while held and only a moderator can
   assert.equal((await viewer(path)).id, g.id)
   assert.equal((await mod('review')).log.length, 2)
 })
+
+test('a failed design resumes with only one design call; a failed upload resumes with zero model calls', async (t) => {
+  const author = await account('恢复验证')
+  const other = await account('其他作者')
+  const owner = (await author('me')).user.id
+  const { enqueue } = await import('../server/db.ts')
+  const id = enqueue(owner, '在森林收集 3 颗宝石', '', null, 'model')
+  const calls: string[] = []
+  let failDesign = true
+  const model: import('../server/model.ts').ModelCall = async (_, { plan }: any) => {
+    calls.push(plan ? 'design' : 'plan')
+    if (plan && failDesign) throw Error('模拟关卡服务断开')
+    return {
+      stats: 'fixture',
+      result: plan
+        ? { waves: [40, 50, 60].map((lane) => ({ lane, tempo: 100, drift: 0 })) }
+        : localPlan('在森林收集 3 颗宝石'),
+    }
+  }
+  await processOne(id, model)
+  assert.deepEqual(calls, ['plan', 'design'])
+  assert.equal((await author('tasks/' + id)).checkpoint, 'plan')
+  await other('tasks/' + id + '/retry', {}, 404)
+  const [a, b] = await Promise.all([
+    author('tasks/' + id + '/retry', {}, 202),
+    author('tasks/' + id + '/retry', {}, 202),
+  ])
+  assert.equal(a.id, b.id)
+  failDesign = false
+  const put = store.put
+  const offline = t.mock.method(store, 'put', async (key: string, value: Buffer) => {
+    if (key.endsWith('manifest.json')) throw Error('模拟清单上传失败')
+    return put(key, value)
+  })
+  await processOne(a.id, model)
+  offline.mock.restore()
+  assert.deepEqual(calls, ['plan', 'design', 'design'])
+  const second = await author('tasks/' + a.id)
+  assert.equal(second.parent, id)
+  assert.equal(second.status, 'failed')
+  assert.equal(second.checkpoint, 'level')
+  assert.equal(second.version, undefined)
+  const next = await author('tasks/' + a.id + '/retry', {}, 202)
+  await processOne(next.id, model)
+  const final = await author('tasks/' + next.id)
+  assert.equal(final.status, 'succeeded')
+  assert.equal(final.parent, a.id)
+  assert.equal(final.checkpoint, undefined)
+  assert.ok(final.steps.some((s) => s.stage === '恢复'))
+  assert.ok(final.steps.some((s) => s.stage === '试玩检查'))
+  assert.deepEqual(calls, ['plan', 'design', 'design'])
+  const edit = await author('tasks', { source: next.id, prompt: '改为闪避 5 秒' }, 202)
+  assert.equal((await author('tasks/' + edit.id)).checkpoint, undefined)
+})
+test('a late worker cannot replace the recovered version or its checkpoints', async () => {
+  const author = await account('租约验证')
+  const owner = (await author('me')).user.id
+  const { enqueue } = await import('../server/db.ts')
+  const id = enqueue(owner, '收集 3 颗', '', null, 'model')
+  const { promise: slow, resolve: finish } = Promise.withResolvers<void>()
+  const { promise: entered, resolve: start } = Promise.withResolvers<void>()
+  const old = processOne(id, async () => {
+    start()
+    await slow
+    return { stats: 'stale', result: localPlan('海边闪避 10 秒') }
+  })
+  await entered
+  db.prepare('UPDATE tasks SET lease=0 WHERE id=?').run(id)
+  try {
+    await processOne(id, async (_, { plan }: any) => ({
+      stats: 'new',
+      result: plan
+        ? { waves: [40, 50, 60].map((lane) => ({ lane, tempo: 100, drift: 0 })) }
+        : localPlan('森林收集 3 颗宝石'),
+    }))
+  } finally {
+    finish()
+    await old
+  }
+  const row = await author('tasks/' + id)
+  assert.equal(row.version.theme, 'forest')
+  assert.equal(row.attempt, 2)
+  assert.equal(row.checkpoint, undefined)
+  assert.equal(row.steps.filter((s) => s.stage === '上传').length, 1)
+})
+test('conditional object access requires current authorization and verifies stored contents', async () => {
+  const author = await account('校验账号'),
+    moderator = await account('平台管理')
+  const game = await publish(author, { prompt: '在海边点击 3 颗星星' })
+  const key = game.id + '-game.js'
+  const url = process.env.API_URL + '/api/versions/' + game.id + '/game.js'
+  const first = await fetch(url)
+  const bytes = Buffer.from(await first.arrayBuffer())
+  const headers = { 'If-None-Match': first.headers.get('etag')! }
+  assert.match(headers['If-None-Match'], /^"[0-9a-f]{64}"$/)
+  const hit = await fetch(url, { headers })
+  assert.equal(hit.status, 304)
+  assert.equal(hit.headers.get('x-object-key'), key)
+  assert.equal((await hit.arrayBuffer()).byteLength, 0)
+  await store.put(key, Buffer.from('corrupted test object'))
+  assert.equal((await fetch(url, { headers })).status, 200)
+  await store.put(key, bytes)
+  const v = 'versions/' + game.id + '/events'
+  const sample = {
+    kind: 'loaded',
+    manifestMs: '4',
+    bundleMs: '6',
+    bootMs: '17',
+    bytes: '20',
+    reused: '130',
+  }
+  await author(v, { ...sample, bytes: '-1' }, 400)
+  await author(v, sample)
+  assert.deepEqual((await author('insights')).performance, {
+    samples: 1,
+    avgMs: 27,
+    bytes: 20,
+    reused: 130,
+  })
+  process.env.MODERATOR_ID = (await moderator('me')).user.id
+  await moderator('games/' + game.game + '/review', {
+    action: 'hold',
+    reason: '权限测试',
+    version: game.id,
+  })
+  assert.equal((await fetch(url, { headers })).status, 404)
+})

@@ -97,10 +97,11 @@ export function studioUI({ main, dialog, request, escape, modal, toast, login, g
         : '')
     )
   }
-  function insights({ quota: q, loading: l, generation: g, usage: u }) {
+  function insights({ quota: q, loading: l, generation: g, usage: u, performance: perf }) {
     const rate = l.attempts ? Math.round((l.loaded / l.attempts) * 100) + '%' : '暂无数据'
     return `<details class="insights"><summary>生成与加载统计 · 账号额度</summary>
    <p>平均生成耗时 ${g.avgMs == null ? '暂无数据' : (g.avgMs / 1000).toFixed(2) + ' 秒'} · 加载成功率 ${rate}（${l.loaded} / ${l.attempts}）</p>
+   ${perf.samples ? `<p>平均可玩耗时 ${perf.avgMs} ms（${perf.samples} 次成功采样） · 接收正文 ${perf.bytes.toLocaleString()} 字节 · 复用 ${perf.reused.toLocaleString()} 字节</p>` : ''}
    <p>模型响应 ${u.calls} 次 · ${u.metered} 次返回用量，共 ${u.tokens ?? '—'} tokens · 估算费用 ${amount(u.usd)}（已计价 ${u.priced} 次）</p>
    <p>排队或运行中 ${q.active} / ${q.maxActive} · 近 24 小时模型任务 ${q.models} / ${q.maxModels} · 上传 ${mb(q.bytes)} / ${mb(q.maxBytes)} MB</p>
    <small>耗时统计已结束任务，含排队。加载统计成功与失败事件。用量仅含启用记录后返回的响应，估算金额以服务商账单为准。</small></details>`

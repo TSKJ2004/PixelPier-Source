@@ -1,3 +1,135 @@
+#runtime summary {
+  color: #bcaaff;
+}
+.trace-info,
+.flow {
+  background: #191927;
+  border: 1px solid #343347;
+  border-radius: 14px;
+  padding: 18px;
+  margin: 14px 0;
+}
+.trace-info h3 {
+  color: #eeeafc;
+  font-size: 15px;
+  margin-top: 16px;
+}
+.trace-info ul,
+.flow ol {
+  padding: 0;
+  list-style: none;
+}
+.trace-info ul {
+  margin: 0;
+}
+.trace-info li {
+  border-top: 1px solid #343347;
+  padding-top: 10px;
+  margin-top: 12px;
+}
+.trace-info li span {
+  float: right;
+  font-size: 12px;
+  color: #9edecb;
+}
+.trace-info code {
+  font-size: 12px;
+  line-height: 1.65;
+  padding: 3px 0;
+  color: #bdaef4;
+}
+.trace-info p,
+.flow p {
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.trace-times,
+.flow ol {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.trace-times span,
+.flow ol li {
+  display: grid;
+  gap: 7px;
+  padding: 12px;
+  border-radius: 9px;
+  background: #232333;
+  font-size: 13px;
+}
+.trace-times b {
+  color: #f4f2fb;
+  font-size: 18px;
+}
+.flow {
+  background: #12121d;
+}
+.flow-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.flow-head span,
+.flow a {
+  font-size: 13px;
+  color: #c6b5ff;
+}
+.flow ol {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.flow li {
+  border-top: 3px solid var(--line);
+}
+.flow li.flow-done {
+  border-color: #7fdfbe;
+}
+.flow-done small {
+  color: #7fdfbe;
+}
+.flow li.flow-error {
+  border-color: #ffac9b;
+}
+.flow-error small {
+  color: #ffac9b;
+}
+.flow li.flow-active {
+  border-color: #b6a1ff;
+  background: #382d52;
+}
+.flow-active small {
+  color: #d3c2ff;
+}
+.flow-absent,
+.flow-later {
+  color: var(--dim);
+}
+@media (max-width: 620px) {
+  .flow ol {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .flow,
+  .trace-info {
+    padding: 12px;
+  }
+  .trace-times {
+    gap: 4px;
+  }
+  .trace-times span {
+    padding: 7px;
+    font-size: 12px;
+  }
+  .trace-times b {
+    font-size: 14px;
+  }
+  .trace-info li span {
+    display: block;
+    float: none;
+    margin: 5px 0;
+  }
+}
 .auth span {
   min-width: 0;
   overflow: hidden;

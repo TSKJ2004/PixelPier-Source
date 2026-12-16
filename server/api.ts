@@ -16,7 +16,7 @@ import {
 import { oauthRoute } from './oauth.ts'
 import { community, linkRemix } from './community.ts'
 import { moderator, reportGame, reviewQueue, review } from './moderation.ts'
-import { checkQuota, insights, reserveUpload } from './usage.ts'
+import { checkQuota, insights, reserveUpload, saveEvent } from './usage.ts'
 import { composeIdea } from './ideas.ts'
 import { body, store } from './objects.ts'
 
@@ -159,23 +159,23 @@ export function serveApi() {
         }
         if (post && file === 'events') {
           limit('event:' + req.headers['x-client'], 180)
-          const kind = (await input(req))('kind')
+          const field = await input(req)
+          const kind = field('kind')
           if (!['start', 'loaded', 'failed', 'win', 'lose'].includes(kind))
             throw new Problem(400, '未知事件')
-          db.prepare('INSERT INTO events(version,kind,time) VALUES(?,?,?)').run(
-            version,
-            kind,
-            Date.now(),
-          )
+          saveEvent(version, kind, field)
           return send({ ok: true })
         }
         if (get && file && file !== 'events') {
           const object = await store.get(version + '-' + file)
+          const etag = '"' + hash(object) + '"'
+          res.setHeader('ETag', etag)
+          res.setHeader('Cache-Control', 'private, no-store')
+          res.setHeader('X-Object-Key', version + '-' + file)
+          if (req.headers['if-none-match'] === etag) return res.writeHead(304).end()
           res.writeHead(200, {
             'Content-Type': 'application/octet-stream',
-            'Cache-Control': 'private, no-store',
             'X-Content-Type-Options': 'nosniff',
-            'X-Object-Key': version + '-' + file,
           })
           return res.end(object)
         }
@@ -270,6 +270,12 @@ export function serveApi() {
         if (post && action === 'retry') {
           limit('task:' + owner, 12)
           if (row.status !== 'failed') throw new Problem(409, '仅失败任务可以重试')
+          const existing = db
+            .prepare(
+              "SELECT r.task FROM retries r JOIN tasks t ON t.id=r.task WHERE r.parent=? AND t.status IN ('pending','running','succeeded') ORDER BY t.created DESC LIMIT 1",
+            )
+            .get(task)
+          if (existing) return send({ id: existing.task }, 202)
           return send(
             {
               id: enqueue(
@@ -282,6 +288,10 @@ export function serveApi() {
                 task,
                 (next) => {
                   checkQuota(owner, row.provider)
+                  db.prepare('INSERT INTO retries(task,parent) VALUES(?,?)').run(next, task)
+                  db.prepare(
+                    'INSERT INTO checkpoints SELECT ?,signature,plan,waves FROM checkpoints WHERE task=?',
+                  ).run(next, task)
                   db.prepare('INSERT INTO briefs SELECT ?,transcript FROM briefs WHERE task=?').run(
                     next,
                     task,

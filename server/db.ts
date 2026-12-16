@@ -39,6 +39,11 @@ CREATE TABLE IF NOT EXISTS releases(
  version TEXT NOT NULL REFERENCES versions, time INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS project_releases ON releases(root,seq);
 CREATE INDEX IF NOT EXISTS version_releases ON releases(version,time);
+CREATE TABLE IF NOT EXISTS checkpoints(
+ task TEXT PRIMARY KEY REFERENCES tasks, signature TEXT NOT NULL, plan TEXT NOT NULL, waves TEXT);
+CREATE TABLE IF NOT EXISTS retries(
+ task TEXT PRIMARY KEY REFERENCES tasks, parent TEXT NOT NULL REFERENCES tasks);
+CREATE INDEX IF NOT EXISTS retries_by_parent ON retries(parent);
 CREATE TABLE IF NOT EXISTS briefs(
  task TEXT PRIMARY KEY REFERENCES tasks, transcript TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS holds(
@@ -60,6 +65,9 @@ CREATE TABLE IF NOT EXISTS uploads(
 CREATE INDEX IF NOT EXISTS owner_uploads ON uploads(owner,time);
 CREATE TABLE IF NOT EXISTS events(
  seq INTEGER PRIMARY KEY, version TEXT REFERENCES versions, kind TEXT, time INTEGER);
+CREATE TABLE IF NOT EXISTS load_metrics(
+ event INTEGER PRIMARY KEY REFERENCES events, manifestMs INTEGER NOT NULL, bundleMs INTEGER NOT NULL,
+ bootMs INTEGER NOT NULL, bytes INTEGER NOT NULL, reused INTEGER NOT NULL);
 `)
 export function transaction<T>(fn: () => T): T {
   db.exec('BEGIN IMMEDIATE')
@@ -150,6 +158,12 @@ export function taskDetails(owner: string, task: string) {
     if (!row) throw new Problem(404, '未找到该任务')
     return {
       ...row,
+      parent: db.prepare('SELECT parent FROM retries WHERE task=?').get(task)?.parent,
+      checkpoint: db
+        .prepare(
+          "SELECT CASE WHEN waves IS NULL THEN 'plan' ELSE 'level' END AS stage FROM checkpoints WHERE task=?",
+        )
+        .get(task)?.stage,
       transcript: JSON.parse(
         String(
           db.prepare('SELECT transcript FROM briefs WHERE task=?').get(task)?.transcript ?? '[]',

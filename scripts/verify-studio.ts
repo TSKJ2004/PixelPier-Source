@@ -108,6 +108,8 @@ try {
   await p.waitForSelector('.remix-credit')
   await p.waitForSelector('.screen iframe')
   const gameLink = p.url()
+  await p.locator('#runtime .trace-info').waitFor({ state: 'attached' })
+  assert.equal(await p.locator('#runtime li span').filter({ hasText: '已复用' }).count(), 4)
   await p.click('#report')
   await p.fill('#decision textarea', '测试举报，检查素材授权')
   await p.click('#decision button')

@@ -1,7 +1,8 @@
 import { oauthPanel, oauthResult } from './oauth.js'
 import { communityUI } from './community.js'
 import { studioUI } from './studio.js'
-import { mount } from './player.js'
+import { mount, clearPlayerCache } from './player.js'
+import { workflow, runtimeTrace, describeStep } from './trace.js'
 
 const $ = (s) => document.querySelector(s)
 const main = $('main'),
@@ -102,6 +103,7 @@ function account() {
   dialog.querySelectorAll('a').forEach((a) => (a.onclick = () => dialog.close()))
   $('#logout').onclick = async () => {
     await request('logout', {})
+    clearPlayerCache()
     dialog.close()
     location.hash = 'home'
     await route()
@@ -343,16 +345,17 @@ function historyPanel(t) {
 function logs(t) {
   return `<section class="panel steps"><h3>生成记录 · ${t.provider === 'model' ? '模型' : '离线规则'}</h3>
     ${t.provider === 'model' ? '<p class="note">玩法规划决定胜负规则，关卡设计根据规则安排出场顺序。模型完成输出后再校验并构建。</p>' : ''}
+    ${t.version ? workflow(t, escape) : ''}
     ${studio.history(t)}<p>${escape(t.prompt)}</p><code>${t.id}</code>
-    ${t.steps.map((s) => `<article><b>${escape(s.stage)}</b> <time>${new Date(s.time).toLocaleTimeString()}</time><p>${escape(s.detail)}</p></article>`).join('')}</section>`
+    ${t.steps.map((s) => `<article><b>${escape(s.stage)}</b> <time>${new Date(s.time).toLocaleTimeString()}</time>${describeStep(s, escape)}</article>`).join('')}</section>`
 }
 async function task(id, signal) {
   while (!signal.aborted) {
     const t = await request('tasks/' + id)
     if (signal.aborted) return
     if (t.version) return play(t.version, signal, t)
-    main.innerHTML = `<section class="studio"><h2>${statuses[t.status]}</h2>${historyPanel(t)}${logs(t)}
-      ${t.status === 'failed' ? '<button class="primary" id="retry">重新生成</button>' : '<p>可前往「我的作品」查看进度。</p>'}</section>`
+    main.innerHTML = `<section class="studio"><h2>${statuses[t.status]}</h2>${workflow(t, escape)}
+      ${t.status === 'failed' ? '<button class="primary" id="retry">重试生成</button>' : '<p>可前往「我的作品」查看进度。</p>'}${logs(t)}${historyPanel(t)}</section>`
     if (t.status === 'failed') {
       $('#retry').onclick = async () => {
         const button = $('#retry')
@@ -387,7 +390,7 @@ async function play(meta, signal, t) {
     <p>${escape(meta.summary)} · ${meta.provider === 'model' ? 'AI 生成 · ' : ''}${escape(meta.author)} · ${t?.hold ? '已下架 · ' + escape(t.hold) : meta.published ? '已发布' : '仅自己可见'}</p>
     ${meta.game && !t ? '<button type="button" id="report">举报作品</button>' : ''}
     <div id="rules" hidden></div>
-    <details><summary>运行信息</summary><code>版本 ${meta.id}<br>SHA-256 ${meta.digest}<br>/api/${root}/manifest.json</code></details>
+    <details id="runtime"><summary>运行信息</summary><code>版本 ${meta.id}<br>SHA-256 ${meta.digest}<br>/api/${root}/manifest.json</code></details>
     ${t ? historyPanel(t) + logs(t) : ''}</section>`
   if (meta.game && !t?.hold) social.attachPlay(meta)
   if ($('#report')) $('#report').onclick = () => studio.report(meta)
@@ -407,10 +410,15 @@ async function play(meta, signal, t) {
       .requestFullscreen()
       .catch(() => toast('当前浏览器不支持全屏'))
   const el = $('.screen')
-  const report = (kind) => request(root + '/events', { kind }).catch(() => {})
+  const report = (kind, metrics = {}) =>
+    request(root + '/events', {
+      kind,
+      ...Object.fromEntries(Object.entries(metrics).map(([k, v]) => [k, String(v)])),
+    }).catch(() => {})
   try {
-    const { rules, waves } = await mount(el, meta, signal, report)
+    const { rules, waves, metrics, objects } = await mount(el, meta, signal, report)
     if (signal.aborted) return
+    $('#runtime').innerHTML = runtimeTrace(meta, objects, metrics, escape)
     if (t) {
       const target = $('#rules')
       target.hidden = false

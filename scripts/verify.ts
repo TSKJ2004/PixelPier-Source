@@ -2,14 +2,14 @@ import { chromium } from 'playwright'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync, readdirSync, copyFileSync } from 'node:fs'
 import { strict as assert } from 'node:assert'
 import { DatabaseSync } from 'node:sqlite'
 import ffmpeg from '@ffmpeg-installer/ffmpeg'
 import { PNG } from 'pngjs'
 
 const dir = mkdtempSync('.test-ui-')
-const out = process.argv.includes('--record') ? 'docs/evidence/' : dir + '/evidence/'
+const out = dir + '/evidence/'
 mkdirSync(out, { recursive: true })
 const url = 'http://127.0.0.1:14680/'
 const env = {
@@ -37,6 +37,8 @@ try {
   browser = await chromium.launch({
     headless: true,
     args: [
+      '--disable-gpu',
+      '--disable-features=CalculateNativeWinOcclusion',
       '--disable-backgrounding-occluded-windows',
       '--disable-renderer-backgrounding',
       '--disable-background-timer-throttling',
@@ -144,6 +146,19 @@ try {
   const task = page.url().split('/').pop()!
   await shot('preview')
   await pause()
+  await click('#runtime summary')
+  await page
+    .locator('#runtime')
+    .evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + scrollY - 95))
+  await shot('runtime-first')
+  await pause(2400)
+  await click('#runtime summary')
+  await page
+    .locator('.steps')
+    .evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + scrollY - 95))
+  assert.equal(await page.locator('.flow-done').count(), 4)
+  await shot('workflow')
+  await pause(2100)
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
   await pause(3000)
   await shot('steps')
@@ -162,7 +177,9 @@ try {
   const version = (await readLive()).id
   assert.ok(keys.includes(version + '-sprite.png'))
   await pause()
+  await page.bringToFront()
   const canvas = page.frameLocator('iframe').locator('canvas')
+  await canvas.focus()
   const db = new DatabaseSync(dir + '/pier.db', { readOnly: true })
   const events = () =>
     db
@@ -170,8 +187,11 @@ try {
       .all(version)
       .map((e) => e.kind)
   for (let attempt = 0; attempt < 3 && !events().includes('start'); attempt++) {
-    await canvas.click({ delay: 80 })
-    if (attempt === 1) await page.keyboard.press('Space')
+    if (attempt === 0) await canvas.click({ delay: 80 })
+    else {
+      await canvas.focus()
+      await canvas.press('Space', { delay: 80 })
+    }
     for (let i = 0; i < 12 && !events().includes('start'); i++) await wait(100)
   }
   assert.ok(events().includes('start'), 'No game start event')
@@ -179,12 +199,26 @@ try {
   await wait(480)
   await page.keyboard.up('ArrowRight')
   await shot('play')
-  for (let i = 0; i < 300 && !events().includes('win'); i++) await wait(100)
+  for (let i = 0; i < 140 && !events().includes('win'); i++) await wait(100)
   assert.ok(events().includes('win'), JSON.stringify(events()))
   await shot('win')
   await pause()
-  await click('summary')
-  await pause(2200)
+  await click('#runtime summary')
+  await page
+    .locator('#runtime')
+    .evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + scrollY - 95))
+  await shot('runtime')
+  await pause(3300)
+  const loads = db
+    .prepare(
+      'SELECT m.* FROM load_metrics m JOIN events e ON e.seq=m.event WHERE e.version=? ORDER BY m.event',
+    )
+    .all(version)
+  assert.ok(loads.some((row) => Number(row.bytes) > 0 && row.reused === 0))
+  assert.ok(
+    loads.some((row) => Number(row.reused) > 0 && row.bytes === 0),
+    JSON.stringify(loads),
+  )
   const row = db
     .prepare(
       `SELECT t.id task,t.status,t.provider,t.asset,v.title,v.id version,g.id game,g.published
@@ -249,6 +283,7 @@ try {
     row,
     steps,
     releases,
+    loads,
     events: events(),
     objects: Array.from(new Set(keys.filter((k) => k.startsWith(version)))),
   }
@@ -336,4 +371,8 @@ try {
   await browser?.close()
   server.kill()
   writeFileSync(out + 'services.log', log)
+}
+if (record) {
+  mkdirSync('docs/evidence', {recursive:true})
+  for (const name of readdirSync(out)) copyFileSync(out + name, 'docs/evidence/' + name)
 }
