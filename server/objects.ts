@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage } from 'node:http'
-import { mkdir, readFile, writeFile, rename } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, rename, unlink } from 'node:fs/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
@@ -15,6 +16,28 @@ export async function body(req: IncomingMessage, max: number) {
   }
   return Buffer.concat(chunks)
 }
+// Windows may briefly lock the destination after a read. Keep replacement atomic.
+async function replaceObject(path: string, bytes: Buffer) {
+  const tmp = path + '.' + randomUUID() + '.tmp'
+  try {
+    await writeFile(tmp, bytes)
+    for (let retry = 0; ; retry++) {
+      try {
+        await rename(tmp, path)
+        return
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (process.platform !== 'win32' || retry >= 5 || (code !== 'EPERM' && code !== 'EBUSY'))
+          throw error
+        await delay(10 * 2 ** retry)
+      }
+    }
+  } catch (error) {
+    await unlink(tmp).catch(() => {})
+    throw error
+  }
+}
+
 export async function serveObjects() {
   if (!secret) throw Error('Missing STORE_TOKEN')
   const dir = process.env.OBJECT_DIR || join(process.env.DATA_DIR || '.data', 'objects')
@@ -32,9 +55,7 @@ export async function serveObjects() {
       const path = join(dir, key)
       if (req.method === 'GET') res.end(await readFile(path))
       else if (req.method === 'PUT') {
-        const tmp = path + '.' + randomUUID() + '.tmp'
-        await writeFile(tmp, await body(req, 3 * 1024 * 1024))
-        await rename(tmp, path)
+        await replaceObject(path, await body(req, 3 * 1024 * 1024))
         res.writeHead(201).end()
       } else res.writeHead(405).end()
     } catch (e) {
