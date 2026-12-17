@@ -1,0 +1,29 @@
+# Use with compose.yaml on a dedicated Linux host. Only Caddy publishes non-loopback ports.
+services:
+  objects:
+    environment:
+      STORE_TOKEN: ${STORE_TOKEN:?Set a random STORE_TOKEN in .env}
+  api:
+    environment:
+      PUBLIC_MODE: '1'
+      PROVIDER: local
+      STORE_TOKEN: ${STORE_TOKEN:?Set a random STORE_TOKEN in .env}
+      OAUTH_ORIGIN: https://${PUBLIC_DOMAIN:?Set PUBLIC_DOMAIN to a bare domain name}
+  worker:
+    environment:
+      PROVIDER: local
+      MODEL_API_KEY: ''
+      MODEL_ENDPOINT: ''
+      STORE_TOKEN: ${STORE_TOKEN:?Set a random STORE_TOKEN in .env}
+  edge:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_started
+    command: ["caddy","reverse-proxy","--from","${PUBLIC_DOMAIN:?Set PUBLIC_DOMAIN}","--to","http://web:4380"]
+    ports: ["80:80","443:443"]
+    volumes: [certificates:/data, proxy_config:/config]
+volumes:
+  certificates:
+  proxy_config:

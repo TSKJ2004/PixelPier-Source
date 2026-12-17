@@ -45,7 +45,7 @@ function frontend() {
     } catch {
       res.writeHead(404).end()
     }
-  }).listen(port, process.env.BIND || '127.0.0.1', () =>
+  }).listen(port, process.env.WEB_BIND || process.env.BIND || '127.0.0.1', () =>
     console.log('PixelPier http://localhost:' + port),
   )
 }
@@ -63,8 +63,16 @@ if (role === 'api' || role === 'all') {
 }
 
 if (role === 'all') {
+  const workerEnv: NodeJS.ProcessEnv = { ...process.env, ROLE: 'worker' }
+  for (const key of [
+    'GOOGLE_CLIENT_ID',
+    'GOOGLE_CLIENT_SECRET',
+    'GITHUB_CLIENT_ID',
+    'GITHUB_CLIENT_SECRET',
+  ])
+    delete workerEnv[key]
   const child = fork(new URL('./start.ts', import.meta.url), [], {
-    env: { ...process.env, ROLE: 'worker' },
+    env: workerEnv,
     execArgv: [],
   })
   child.on('exit', (code) => process.exit(code || 0))

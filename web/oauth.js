@@ -32,7 +32,7 @@ export async function oauthPanel(dialog, request, after, link = false) {
   status.className = 'error'
   status.setAttribute('role', 'alert')
   panel.append(choices, status)
-  for (const { id, linked } of config.providers) {
+  for (const { id, linked, linkedAt } of config.providers) {
     const button = document.createElement('button')
     button.type = 'button'
     button.textContent = link
@@ -60,6 +60,15 @@ export async function oauthPanel(dialog, request, after, link = false) {
       }
     }
     choices.append(button)
+    if (link && linked && linkedAt) {
+      const note = document.createElement('p')
+      note.className = 'oauth-caption'
+      note.textContent =
+        labels[id] +
+        ' 首次授权绑定于 ' +
+        new Date(linkedAt).toLocaleString('zh-CN', { hour12: false })
+      panel.append(note)
+    }
   }
 }
 

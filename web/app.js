@@ -40,7 +40,7 @@ const date = (t) =>
   new Date(t)
     .toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
     .replaceAll('/', '.')
-let user, provider, controller, toastTimer
+let user, provider, controller, toastTimer, demoEnabled
 const ui = { main, request, escape, modes, date, toast, login, getUser: () => user, modal, dialog }
 const social = communityUI(ui)
 const studio = studioUI(ui)
@@ -115,11 +115,11 @@ function login(after = '', register = false) {
     <label>邮箱<input type="email" name="email" required autocomplete="email"></label>
     <label>密码<input type="password" name="password" minlength="8" maxlength="128" required autocomplete="${register ? 'new' : 'current'}-password"></label>
     <p class="error" role="alert"></p><button class="primary wide">${register ? '注册并登录' : '登录'}</button></form>
-    <div class="footer"><button id="switch">${register ? '已有账号，去登录' : '注册账号'}</button>${register ? '' : '<button id="demo">使用演示账号</button>'}</div>`)
+    <div class="footer"><button id="switch">${register ? '已有账号，去登录' : '注册账号'}</button>${register || !demoEnabled ? '' : '<button id="demo">使用演示账号</button>'}</div>`)
   oauthPanel(dialog, request, after)
   $('#switch').onclick = () => login(after, !register)
   const form = $('#login')
-  if (!register)
+  if (!register && demoEnabled)
     $('#demo').onclick = () => {
       form.elements.email.value = 'demo@pier.test'
       form.elements.password.value = 'pixel2026'
@@ -465,6 +465,7 @@ async function route() {
     if (signal.aborted) return
     user = me.user
     provider = me.provider
+    demoEnabled = me.demoEnabled
     header(
       {
         task: 'mine',

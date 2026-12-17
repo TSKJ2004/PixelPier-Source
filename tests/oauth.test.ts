@@ -189,10 +189,13 @@ test('OAuth · simulated Google and GitHub, isolated SQLite and loopback API', a
       assert.equal(await me(local), null)
       assert.equal((await me(linked)).id, user.id)
       const info = await (await call('oauth/providers', linked)).json()
+      const bound = info.providers[1].linkedAt
+      assert.ok(Number.isSafeInteger(bound) && bound > 0 && bound <= Date.now())
       assert.deepEqual(info.providers, [
         { id: 'google', linked: false },
-        { id: 'github', linked: true },
+        { id: 'github', linked: true, linkedAt: bound },
       ])
+      assert.equal((await (await call('oauth/providers')).json()).providers[1].linkedAt, undefined)
       assert.equal((await me(cookie(await (await grant('github')).finish()))).id, user.id)
       assert.equal((await (await grant('google', linked)).finish()).status, 409)
     },

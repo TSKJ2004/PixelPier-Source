@@ -20,6 +20,9 @@ import { checkQuota, insights, reserveUpload, saveEvent } from './usage.ts'
 import { composeIdea } from './ideas.ts'
 import { body, store } from './objects.ts'
 
+const publicSite = process.env.PUBLIC_MODE === '1'
+const secure = publicSite || process.env.OAUTH_ORIGIN?.startsWith('https:') ? '; Secure' : ''
+const demoEmail = 'demo@pier.test'
 const derive = promisify(scrypt)
 async function password(value: string, salt: string) {
   return ((await derive(value, salt, 64)) as Buffer).toString('hex')
@@ -36,8 +39,12 @@ async function register(email: string, pass: string, name: string) {
   return owner
 }
 export async function demo() {
-  if (!db.prepare('SELECT 1 FROM users WHERE email=?').get('demo@pier.test'))
-    await register('demo@pier.test', 'pixel2026', '星野')
+  if (!db.prepare('SELECT 1 FROM users WHERE email=?').get(demoEmail))
+    await register(demoEmail, publicSite ? randomBytes(32).toString('hex') : 'pixel2026', '星野')
+  if (publicSite)
+    db.prepare('DELETE FROM sessions WHERE owner IN (SELECT id FROM users WHERE email=?)').run(
+      demoEmail,
+    )
 }
 function session(req: IncomingMessage) {
   const token = req.headers.cookie?.match(/(?:^|;\s*)pier=([a-f0-9]{64})/)?.[1] || ''
@@ -85,6 +92,7 @@ export function serveApi() {
           'SELECT id,name,email FROM users JOIN sessions ON sessions.owner=users.id WHERE token=? AND expires>?',
         )
         .get(token, Date.now())
+      if (publicSite && user?.email === demoEmail) throw new Problem(403, '云端演示账号已关闭')
       const owner = user?.id as string
       if (path.startsWith('/api/oauth/')) {
         if (post) limit('oauth:' + req.headers['x-client'], 30)
@@ -92,12 +100,13 @@ export function serveApi() {
       }
       if (get && path === '/api/me')
         return send({
+          demoEnabled: !publicSite,
           user: user ? { ...user, moderator: moderator(owner) } : null,
           provider: process.env.PROVIDER === 'model' ? 'model' : 'local',
         })
       if (post && path === '/api/logout') {
         db.prepare('DELETE FROM sessions WHERE token=?').run(token)
-        res.setHeader('Set-Cookie', 'pier=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict')
+        res.setHeader('Set-Cookie', 'pier=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict' + secure)
         return send({ ok: true })
       }
       if (post && ['/api/login', '/api/register'].includes(path)) {
@@ -112,6 +121,8 @@ export function serveApi() {
           pass.length > 128
         )
           throw new Problem(400, '请输入有效邮箱和 8 至 128 位密码')
+        if (publicSite && email === demoEmail)
+          throw new Problem(403, '请注册个人账号或使用第三方登录')
         let uid
         if (path === '/api/register') {
           const name = field('name').trim()
@@ -136,7 +147,7 @@ export function serveApi() {
         )
         res.setHeader(
           'Set-Cookie',
-          'pier=' + sessionKey + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800',
+          'pier=' + sessionKey + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800' + secure,
         )
         return send({ ok: true })
       }

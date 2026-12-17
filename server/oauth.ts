@@ -34,6 +34,7 @@ db.exec(`
 
 function origin() {
   const url = URL.parse(process.env.OAUTH_ORIGIN || '')
+  if (process.env.PUBLIC_MODE === '1' && url?.protocol !== 'https:') return
   if (!url || url.username || url.password || url.pathname !== '/' || url.search || url.hash) return
   if (
     url.protocol === 'https:' ||
@@ -207,14 +208,14 @@ export async function oauthRoute(
   if (get && url.pathname === '/api/oauth/providers') {
     const active = providers
       .filter((key) => client(key))
-      .map((key) => ({
-        id: key,
-        linked:
-          !!owner &&
-          !!db
-            .prepare('SELECT 1 FROM oauth_identities WHERE owner=? AND provider=?')
-            .get(owner, key),
-      }))
+      .map((key) => {
+        const link = owner
+          ? db
+              .prepare('SELECT created FROM oauth_identities WHERE owner=? AND provider=?')
+              .get(owner, key)
+          : undefined
+        return { id: key, linked: !!link, linkedAt: link?.created }
+      })
     return send({ providers: active, canLink, origin: active.length ? base : undefined })
   }
   if (post && (!base || req.headers.origin !== base))
