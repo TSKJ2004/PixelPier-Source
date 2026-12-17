@@ -1,0 +1,45 @@
+name: PixelPier Compose acceptance
+on:
+  push:
+    branches: [codex/compose-66d90a3]
+permissions: {}
+jobs:
+  acceptance:
+    if: github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check out the exact public source revision
+        run: |
+          git clone --quiet --no-tags --branch main --single-branch https://github.com/TSKJ2004/PixelPier-Source.git source
+          cd source
+          git checkout --quiet --detach 66d90a38b8c265e4e3cec8a62ec0196016d2010d
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = 66d90a38b8c265e4e3cec8a62ec0196016d2010d
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check Docker Engine and Compose configuration
+        working-directory: source
+        run: |
+          node --version
+          docker version --format '{{.Server.Version}}'
+          docker compose version
+          docker compose config --quiet
+          docker compose config --services
+          test "$(docker compose config --services | sort | xargs)" = "api objects web worker"
+      - name: Build and start four containers, publish and verify anonymous asset hashes
+        working-directory: source
+        run: |
+          set -o pipefail
+          npm run verify:compose 2>&1 | tee "$RUNNER_TEMP/compose.log"
+      - name: Assert registration, seven seeds, creation, preview, publish and guest checks passed
+        run: grep -Fx 'PASS Compose register, 7 seeds, create, preview, publish, guest manifest and file hashes' "$RUNNER_TEMP/compose.log"
+      - name: Assert eight games and asset integrity after recreating containers with retained volumes
+        run: grep -Fx 'PASS restart, persisted database, objects and guest access' "$RUNNER_TEMP/compose.log"
+      - name: Verify disposal of isolated test containers and volumes
+        run: |
+          test -z "$(docker ps -a --format '{{.Names}}' | grep '^pier-check-' || true)"
+          test -z "$(docker volume ls -q | grep '^pier-check-' || true)"
